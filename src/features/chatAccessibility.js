@@ -7,6 +7,8 @@
 
         // 仅在这些聊天室中生效
         const ALLOWED_ROOMS = ['Sales', 'Aerospace sales', '[ZH] 交易'];
+        const CHAT_ROOM_HEADER_SELECTOR = 'div.well-header';
+        const CHAT_CONTAINER_SELECTOR = 'div.css-xo2rg1.e1llepen2, div[style*="column-reverse"][style*="overflow"]';
 
         let observer = null;
         let styleInjected = false;
@@ -41,8 +43,9 @@
         // 更新所有聊天容器的辅助状态
         function refreshAllContainers() {
             const enabled = isEnabled();
+            const allowedContainers = new Set(getAllowedChatWindows().flatMap(entry => entry.containers));
             findChatContainers().forEach(container => {
-                container.classList.toggle('sc-chat-assist', enabled);
+                container.classList.toggle('sc-chat-assist', enabled && allowedContainers.has(container));
             });
         }
 
@@ -94,6 +97,33 @@
             return document.querySelectorAll('div[style*="column-reverse"][style*="overflow"]');
         }
 
+        // 标题必须与消息容器位于同一个最小聊天室区域，避免匹配左侧列表标题。
+        function getChatWindowEntries() {
+            const containers = Array.from(findChatContainers());
+            if (containers.length === 0) return [];
+
+            const entries = [];
+            document.querySelectorAll(CHAT_ROOM_HEADER_SELECTOR).forEach(header => {
+                let scope = header.parentElement;
+                while (scope && scope !== document.body) {
+                    const scopeContainers = containers.filter(container => scope.contains(container));
+                    if (scopeContainers.length > 0) {
+                        const scopeHeaders = scope.querySelectorAll(CHAT_ROOM_HEADER_SELECTOR);
+                        if (scopeHeaders.length === 1 && scopeHeaders[0] === header) {
+                            entries.push({ header, roomName: readRoomName(header), containers: scopeContainers });
+                            break;
+                        }
+                    }
+                    scope = scope.parentElement;
+                }
+            });
+            return entries;
+        }
+
+        function getAllowedChatWindows() {
+            return getChatWindowEntries().filter(entry => ALLOWED_ROOMS.includes(entry.roomName));
+        }
+
         // 只读取房间名，避免色弱/全局屏蔽按钮的文案参与白名单匹配。
         function readRoomName(header) {
             if (!header) return '';
@@ -104,15 +134,7 @@
 
         // 获取当前聊天室名称
         function getChatRoom() {
-            // 优先通过聊天室标识容器查找
-            const roomIndicator = document.querySelector('div.css-13udsys.col-lg-6');
-            if (roomIndicator) {
-                const header = roomIndicator.querySelector('div.well-header.text-uppercase.css-12ztnbp');
-                if (header) return readRoomName(header);
-            }
-            // 后备：直接查找 header
-            const header = document.querySelector('div.well-header.text-uppercase.css-12ztnbp');
-            return readRoomName(header);
+            return getChatWindowEntries().find(entry => ALLOWED_ROOMS.includes(entry.roomName))?.roomName || '';
         }
 
         function cleanupUI() {
@@ -130,10 +152,9 @@
             // 功能开关未开启则不显示按钮
             if (!isEnabled()) return;
 
-            const headers = document.querySelectorAll('div.well-header.text-uppercase.css-12ztnbp');
-            headers.forEach(header => {
-                const roomName = readRoomName(header);
-                if (!ALLOWED_ROOMS.includes(roomName)) {
+            const allowedHeaders = new Set(getAllowedChatWindows().map(entry => entry.header));
+            document.querySelectorAll(CHAT_ROOM_HEADER_SELECTOR).forEach(header => {
+                if (!allowedHeaders.has(header)) {
                     header.querySelector('.sc-chat-toggle-btn')?.remove();
                     return;
                 }
@@ -157,7 +178,7 @@
                     refreshAllButtons();
 
                     if (newState) {
-                        findChatContainers().forEach(c => scanContainer(c));
+                        getAllowedChatWindows().forEach(entry => entry.containers.forEach(scanContainer));
                     }
 
                     if (typeof refreshPageActionToggles === 'function') refreshPageActionToggles();
@@ -178,25 +199,26 @@
                 return;
             }
 
-            injectStyles();
-
-            const room = getChatRoom();
-            if (!room) {
+            const chatWindows = getChatWindowEntries();
+            if (chatWindows.length === 0) {
                 cleanupUI();
                 scheduleInit(1000);
                 return;
             }
 
-            if (!ALLOWED_ROOMS.includes(room)) {
+            const allowedWindows = chatWindows.filter(entry => ALLOWED_ROOMS.includes(entry.roomName));
+            if (allowedWindows.length === 0) {
                 cleanupUI();
                 return;
             }
+
+            injectStyles();
 
             // 标题和消息列表可分批挂载，按钮状态无需等待消息列表。
             addToggleButtons();
             refreshAllButtons();
 
-            const chatContainers = findChatContainers();
+            const chatContainers = Array.from(new Set(allowedWindows.flatMap(entry => entry.containers)));
             if (chatContainers.length === 0) {
                 scheduleInit(1000);
                 return;
@@ -224,10 +246,40 @@
 
         // SPA 页面导航监听
         let lastUrl = location.href;
-        new MutationObserver(() => {
+        function isChatWindowNode(node) {
+            if (!node || node.nodeType !== 1) return false;
+            return node.matches(CHAT_ROOM_HEADER_SELECTOR) || node.matches(CHAT_CONTAINER_SELECTOR) ||
+                !!node.querySelector(CHAT_ROOM_HEADER_SELECTOR) || !!node.querySelector(CHAT_CONTAINER_SELECTOR);
+        }
+        function isPluginHeaderControl(node) {
+            if (!node) return false;
+            const element = node.nodeType === 1 ? node : node.parentElement;
+            return !!element?.closest('.sc-chat-toggle-btn, .sc-chat-block-quick');
+        }
+        function hasChatWindowChange(mutations) {
+            return mutations.some(mutation => {
+                const target = mutation.target.nodeType === 1 ? mutation.target : mutation.target.parentElement;
+                const header = target?.closest?.(CHAT_ROOM_HEADER_SELECTOR);
+                const removedToggle = [...mutation.removedNodes].some(node => {
+                    if (node.nodeType !== 1) return false;
+                    return node.matches('.sc-chat-toggle-btn') || !!node.querySelector('.sc-chat-toggle-btn');
+                });
+                if (header?.isConnected && removedToggle && ALLOWED_ROOMS.includes(readRoomName(header))) {
+                    return true;
+                }
+                if (header && !isPluginHeaderControl(target) &&
+                    [...mutation.addedNodes, ...mutation.removedNodes].some(node => !isPluginHeaderControl(node))) {
+                    return true;
+                }
+                return [...mutation.addedNodes, ...mutation.removedNodes].some(isChatWindowNode);
+            });
+        }
+        new MutationObserver((mutations) => {
             if (lastUrl !== location.href) {
                 lastUrl = location.href;
                 scheduleInit(500);
+            } else if (hasChatWindowChange(mutations)) {
+                scheduleInit(100);
             }
         }).observe(document, { subtree: true, childList: true });
 

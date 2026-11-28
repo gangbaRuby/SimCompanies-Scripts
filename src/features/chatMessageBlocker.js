@@ -46,6 +46,7 @@ import { registerExportInfo } from '../core/exportInfo.js';
     const CSS_ID = 'sc-chatblock-css';
     const CHAT_CONTAINER_SEL = 'div.css-xo2rg1.e1llepen2';
     const CHAT_CONTAINER_SEL_ALL = 'div.css-xo2rg1.e1llepen2, div[style*="column-reverse"][style*="overflow"]';
+    const CHAT_ROOM_HEADER_SELECTOR = 'div.well-header';
 
     registerExportInfo({
         name: '聊天室全局屏蔽名单',
@@ -408,6 +409,28 @@ import { registerExportInfo } from '../core/exportInfo.js';
         if (byClass.length > 0) return byClass;
         return document.querySelectorAll('div[style*="column-reverse"][style*="overflow"]');
     }
+    // 只接受与消息容器处于同一最小窗口区域的标题，排除聊天室列表等导航标题。
+    function findChatWindowEntries() {
+        const containers = Array.from(findChatContainers());
+        if (containers.length === 0) return [];
+
+        const entries = [];
+        document.querySelectorAll(CHAT_ROOM_HEADER_SELECTOR).forEach(header => {
+            let scope = header.parentElement;
+            while (scope && scope !== document.body) {
+                const scopeContainers = containers.filter(container => scope.contains(container));
+                if (scopeContainers.length > 0) {
+                    const scopeHeaders = scope.querySelectorAll(CHAT_ROOM_HEADER_SELECTOR);
+                    if (scopeHeaders.length === 1 && scopeHeaders[0] === header) {
+                        entries.push({ header, containers: scopeContainers });
+                        break;
+                    }
+                }
+                scope = scope.parentElement;
+            }
+        });
+        return entries;
+    }
     function isChatContainer(el) {
         if (!el || el.nodeType !== 1 || !el.matches) return false;
         return el.matches(CHAT_CONTAINER_SEL) ||
@@ -563,7 +586,16 @@ import { registerExportInfo } from '../core/exportInfo.js';
     // ---------- 标题"临时暂停屏蔽"按钮（仅功能开启时显示，紧挨标题文字左侧） ----------
     // 目的：暂时解除屏蔽以便查看被屏蔽消息，不是功能总开关（总开关在功能开关设置里）
     function chatRoomHeaders() {
-        return Array.from(document.querySelectorAll('div.well-header.text-uppercase'));
+        if (findChatContainers().length === 0) {
+            document.querySelectorAll(`.${QUICK_CLASS}`).forEach(btn => btn.remove());
+            return [];
+        }
+        const headers = findChatWindowEntries().map(entry => entry.header);
+        const chatHeaders = new Set(headers);
+        document.querySelectorAll('.' + QUICK_CLASS).forEach(btn => {
+            if (!chatHeaders.has(btn.closest(CHAT_ROOM_HEADER_SELECTOR))) btn.remove();
+        });
+        return headers;
     }
     function insertBeforeTitle(header, btn) {
         // 紧挨标题文字左侧：插到第一个有内容的文本节点前（跳过图标/其它控件/空白）
@@ -636,11 +668,22 @@ import { registerExportInfo } from '../core/exportInfo.js';
         bodyObserver = new MutationObserver((muts) => {
             if (!isEnabled()) return;
             for (const m of muts) {
+                const target = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+                const header = target && target.closest && target.closest(CHAT_ROOM_HEADER_SELECTOR);
+                const changedNodes = [...m.addedNodes, ...m.removedNodes];
+                const isQuickControl = (node) => {
+                    const element = node && (node.nodeType === 1 ? node : node.parentElement);
+                    return !!(element && element.closest && element.closest('.' + QUICK_CLASS));
+                };
+                if (header && !isQuickControl(target) && changedNodes.some(node => !isQuickControl(node))) {
+                    updateQuickButtons();
+                }
                 for (const n of m.addedNodes) {
                     if (n.nodeType !== 1) continue;
                     const cont = (n.matches && n.matches(CHAT_CONTAINER_SEL_ALL))
                         ? n
-                        : (n.closest ? n.closest(CHAT_CONTAINER_SEL_ALL) : null);
+                        : ((n.closest && n.closest(CHAT_CONTAINER_SEL_ALL)) ||
+                            (n.querySelector && n.querySelector(CHAT_CONTAINER_SEL_ALL)));
                     if (cont && !observedContainers.has(cont)) {
                         scanAll();
                         return;

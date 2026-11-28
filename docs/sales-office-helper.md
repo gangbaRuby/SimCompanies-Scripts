@@ -41,7 +41,7 @@ MutationObserver 监听卡片、利润、禁用状态及错误；ResizeObserver�
 | 货物区 | 财务区父行 .ebrfvjt0 |
 | 数量 | .ebrfvjt3 .progress > span 的可用库存/需求 |
 | 利润 | 表格最后一行 td[colspan="2"]；(-) $0 仍按亏损处理 |
-| 交付 | 财务区 :scope > div.text-center > button.btn-primary，缺货禁用、处理中移除 |
+| 交付 | 财务区 :scope > div > button.btn-primary；对齐由共享 CSS 提供，缺货禁用、处理中移除 |
 | 错误 | 财务区 .ebrfvjt6 |
 | 订单 GET | /api/v2/companies/buildings/<id>/sales-orders/ |
 | 仓库 GET | /api/v3/resources/<companyId>/ |

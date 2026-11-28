@@ -16,7 +16,7 @@ import { registerExportInfo } from '../core/exportInfo.js';
         });
 
         // --- 目标元素选择器 ---
-        const CARD_SELECTOR = '.col-xs-6.css-0.ewayztq2, .col-xs-6.resources.text-center, div[class*="test-resource-row-"]:not(.row)'; // 兼容旧版生产/零售卡片与新版生产/零售资源行（旧版外框是 row test-resource-row-*）
+        const CARD_SELECTOR = '.col-xs-6.css-0.ewayztq2, .col-xs-6.resources, div[class*="test-resource-row-"]:not(.row)'; // 兼容旧版生产/零售卡片与新版生产/零售资源行；零售卡片对齐样式可能由共享 CSS 提供
         const NEW_PRODUCTION_GROUP_SELECTOR = 'div[role="group"][aria-labelledby^="production-by-time-"]'; // 新版生产 UI 的「生产时长」分组
         const NEW_RETAIL_GROUP_SELECTOR = 'div[role="group"][aria-labelledby^="retail-by-time-"]'; // 新版零售 UI 的「按时间」分组
         const PROCESSED_DATA_ATTRIBUTE = 'data-custom-amount-added';
