@@ -94,7 +94,7 @@ function readOrders() {
             requirements,
             profitText,
             group: validProfit ? (profitText.startsWith('(-)') ? 'loss' : 'profit') : null,
-            button: controls.querySelector(':scope > div.text-center > button.btn-primary'),
+            button: controls.querySelector(':scope > div > button.btn-primary'),
             error: controls.querySelector('.ebrfvjt6')?.textContent.trim() || ''
         };
     }).filter(Boolean);
