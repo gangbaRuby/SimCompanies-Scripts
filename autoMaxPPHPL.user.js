@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         自动计算最大时利润
 // @namespace    https://github.com/gangbaRuby
-// @version      1.35.0
+// @version      1.35.1
 // @license      AGPL-3.0
 // @description  在商店计算自动计算最大时利润，在合同、交易所展示最大时利润
 // @author       Rabbit House
@@ -1415,7 +1415,7 @@
       backup: true,
       keys: [ENABLED_STORAGE_KEY, CUSTOM_AMOUNTS_STORAGE_KEY]
     });
-    const CARD_SELECTOR = '.col-xs-6.css-0.ewayztq2, .col-xs-6.resources.text-center, div[class*="test-resource-row-"]:not(.row)';
+    const CARD_SELECTOR = '.col-xs-6.css-0.ewayztq2, .col-xs-6.resources, div[class*="test-resource-row-"]:not(.row)';
     const NEW_PRODUCTION_GROUP_SELECTOR = 'div[role="group"][aria-labelledby^="production-by-time-"]';
     const NEW_RETAIL_GROUP_SELECTOR = 'div[role="group"][aria-labelledby^="retail-by-time-"]';
     const PROCESSED_DATA_ATTRIBUTE = "data-custom-amount-added";
@@ -1537,7 +1537,7 @@
       if (!row || !rows) return null;
       return { row, rows };
     }
-    function createNativeStyleRow(template, label, onClick) {
+    function createNativeStyleRow(template, label, onClick2) {
       const row = template.row.cloneNode(true);
       const buttons = Array.from(row.querySelectorAll("button"));
       if (buttons.length === 0) return null;
@@ -1553,12 +1553,12 @@
       mainButton.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        onClick(e);
+        onClick2(e);
       });
       buttons.slice(1).forEach((btn) => btn.remove());
       return row;
     }
-    function createPlainCustomButton(label, buttonClass, onClick) {
+    function createPlainCustomButton(label, buttonClass, onClick2) {
       const button = document.createElement("button");
       button.className = `${buttonClass} autoamount-custom-btn`;
       button.type = "button";
@@ -1569,7 +1569,7 @@
       button.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        onClick(e);
+        onClick2(e);
       });
       return button;
     }
@@ -1583,7 +1583,7 @@
       } else {
         container.style.cssText = "display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:4px;width:310px;max-width:100%;margin-top:4px";
       }
-      const makeRow = (label, onClick) => template ? createNativeStyleRow(template, label, onClick) : createPlainCustomButton(label, DEFAULT_BUTTON_CLASS, onClick);
+      const makeRow = (label, onClick2) => template ? createNativeStyleRow(template, label, onClick2) : createPlainCustomButton(label, DEFAULT_BUTTON_CLASS, onClick2);
       customAmounts.forEach((amount) => {
         const row = makeRow(amount, () => setInput(input, getCalculatedAmount(amount)));
         if (row) container.appendChild(row);
@@ -2215,7 +2215,7 @@
         cleanupStaleAnswers();
       }, 300);
     }
-    async function init5() {
+    async function init6() {
       if (!/\/messages(\/|$)/.test(location.href)) {
         if (observer3) {
           observer3.disconnect();
@@ -2229,7 +2229,7 @@
       await loadData();
       if (!questData || questData.length === 0) {
         dataLoadAttempted = false;
-        setTimeout(init5, 3e3);
+        setTimeout(init6, 3e3);
         return;
       }
       if (initAttempted) return;
@@ -2307,11 +2307,11 @@
           observer3.disconnect();
           observer3 = null;
         }
-        setTimeout(init5, 300);
+        setTimeout(init6, 300);
       }
     }).observe(document, { subtree: true, childList: true });
-    setTimeout(init5, 500);
-    return { init: init5 };
+    setTimeout(init6, 500);
+    return { init: init6 };
   })();
 
   // src/features/pageObserver.js
@@ -2556,11 +2556,11 @@
         delete el.dataset.scLandscapeHighlight;
       });
     }
-    function init5() {
+    function init6() {
       if (!/\/landscape\/?$/.test(location.href)) return;
       setTimeout(processBuildings, 500);
     }
-    return { init: init5 };
+    return { init: init6 };
   })();
   window.SC_Modules = window.SC_Modules || {};
   window.SC_Modules.LandscapeIdleBuildingHighlight = LandscapeIdleBuildingHighlight2;
@@ -2702,7 +2702,7 @@
     function isEnabled3() {
       return typeof window.isPageModuleEnabled !== "function" || window.isPageModuleEnabled("restaurantStock");
     }
-    function init5() {
+    function init6() {
       startWatch();
     }
     function startWatch() {
@@ -3337,7 +3337,7 @@
       ensureBlock(container, restaurant, allRestaurants, buildingId);
       refreshStocks();
     }
-    return { init: init5 };
+    return { init: init6 };
   })();
   window.SC_Modules = window.SC_Modules || {};
   window.SC_Modules.RestaurantStockReminder = RestaurantStockReminder2;
@@ -3726,7 +3726,7 @@ ${materials.join("\n")}`;
         requirements,
         profitText,
         group: validProfit ? profitText.startsWith("(-)") ? "loss" : "profit" : null,
-        button: controls.querySelector(":scope > div.text-center > button.btn-primary"),
+        button: controls.querySelector(":scope > div > button.btn-primary"),
         error: controls.querySelector(".ebrfvjt6")?.textContent.trim() || ""
       };
     }).filter(Boolean);
@@ -6225,7 +6225,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
     }
     function refreshPage() {
       if (!isActive()) {
-        destroy4();
+        destroy5();
         return;
       }
       const context = readFormContext();
@@ -6604,7 +6604,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
         _lastProfitKey = profitKey;
       }
     }
-    function destroy4() {
+    function destroy5() {
       _activeUrl = null;
       ++_generation;
       if (initTimer) clearInterval(initTimer);
@@ -6631,8 +6631,8 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       _assumedTransportPrice = "";
       _assumedTransportRealm = null;
     }
-    function init5() {
-      destroy4();
+    function init6() {
+      destroy5();
       if (!PAGE_PATTERN.test(location.href) || !isEnabled3()) return;
       const realmId = getRealmIdFromLink();
       if (realmId !== null && realmId !== 0 && realmId !== 1) return;
@@ -6650,7 +6650,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       document.head.appendChild(style2);
       startProfitObserver();
     }
-    return { init: init5, destroy: destroy4 };
+    return { init: init6, destroy: destroy5 };
   })();
   window.SC_Modules = window.SC_Modules || {};
   window.SC_Modules.outgoingContractMPHandler = outgoingContractMPHandler2;
@@ -6659,7 +6659,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
   var state2 = {
     hasNewVersion: void 0,
     latestVersion: void 0,
-    localVersion: typeof GM_info !== "undefined" ? GM_info.script.version : "1.35.0",
+    localVersion: typeof GM_info !== "undefined" ? GM_info.script.version : "1.35.1",
     SCXXCS: 0,
     PROFIT_PER_BUILDING_LEVEL: 370,
     RETAIL_ADJUSTMENT: {
@@ -8494,15 +8494,15 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       targetHeader.appendChild(btnCustom);
     }
     const observer3 = new MutationObserver(() => injectCustomButton());
-    function init5() {
+    function init6() {
       if (typeof window.isPageModuleEnabled === "function" && !window.isPageModuleEnabled("executiveSave")) return;
       observer3.observe(document.body, { childList: true, subtree: true });
       injectCustomButton();
     }
     if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", init5);
+      document.addEventListener("DOMContentLoaded", init6);
     } else {
-      init5();
+      init6();
     }
     return { forceInject: injectCustomButton };
   })();
@@ -10669,7 +10669,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       };
       await Promise.allSettled([...cardInfosByResource.keys()].map(updateResource));
     }
-    function init5() {
+    function init6() {
       cleanupAll(false);
       bindContractHistoryEvents();
       loadContractHistorySnapshot();
@@ -12158,7 +12158,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
         refreshAllContractProfits();
       };
     }
-    return { init: init5 };
+    return { init: init6 };
   })();
   window.SC_Modules = window.SC_Modules || {};
   window.SC_Modules.incomingContractsHandler = incomingContractsHandler2;
@@ -12807,7 +12807,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
         setTimeout(tryInit, 400);
       }
     }
-    function init5() {
+    function init6() {
       if (typeof window.isPageModuleEnabled === "function" && !window.isPageModuleEnabled("warehouseProfit")) {
         document.querySelectorAll(".sc-warehouse-profit").forEach((e) => e.remove());
         document.querySelectorAll("[data-warehouse-custom-toggle]").forEach((e) => e.remove());
@@ -12839,7 +12839,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       if (lastUrl !== location.href) {
         lastUrl = location.href;
         if (isWarehouseItemPage()) {
-          setTimeout(init5, 400);
+          setTimeout(init6, 400);
         } else {
           if (domObserver) {
             domObserver.disconnect();
@@ -12851,8 +12851,8 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
         }
       }
     }).observe(document, { subtree: true, childList: true });
-    setTimeout(init5, 600);
-    return { init: init5 };
+    setTimeout(init6, 600);
+    return { init: init6 };
   })();
 
   // src/features/chatAccessibility.js
@@ -12869,6 +12869,8 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       "\u{1F7E4}": "\u68D5"
     };
     const ALLOWED_ROOMS = ["Sales", "Aerospace sales", "[ZH] \u4EA4\u6613"];
+    const CHAT_ROOM_HEADER_SELECTOR = "div.well-header";
+    const CHAT_CONTAINER_SELECTOR = 'div.css-xo2rg1.e1llepen2, div[style*="column-reverse"][style*="overflow"]';
     let observer3 = null;
     let styleInjected = false;
     let initTimer = null;
@@ -12897,8 +12899,9 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
     }
     function refreshAllContainers() {
       const enabled = isEnabled3();
+      const allowedContainers = new Set(getAllowedChatWindows().flatMap((entry) => entry.containers));
       findChatContainers().forEach((container) => {
-        container.classList.toggle("sc-chat-assist", enabled);
+        container.classList.toggle("sc-chat-assist", enabled && allowedContainers.has(container));
       });
     }
     function injectStyles() {
@@ -12934,6 +12937,29 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       if (byClass.length > 0) return byClass;
       return document.querySelectorAll('div[style*="column-reverse"][style*="overflow"]');
     }
+    function getChatWindowEntries() {
+      const containers = Array.from(findChatContainers());
+      if (containers.length === 0) return [];
+      const entries = [];
+      document.querySelectorAll(CHAT_ROOM_HEADER_SELECTOR).forEach((header) => {
+        let scope = header.parentElement;
+        while (scope && scope !== document.body) {
+          const scopeContainers = containers.filter((container) => scope.contains(container));
+          if (scopeContainers.length > 0) {
+            const scopeHeaders = scope.querySelectorAll(CHAT_ROOM_HEADER_SELECTOR);
+            if (scopeHeaders.length === 1 && scopeHeaders[0] === header) {
+              entries.push({ header, roomName: readRoomName(header), containers: scopeContainers });
+              break;
+            }
+          }
+          scope = scope.parentElement;
+        }
+      });
+      return entries;
+    }
+    function getAllowedChatWindows() {
+      return getChatWindowEntries().filter((entry) => ALLOWED_ROOMS.includes(entry.roomName));
+    }
     function readRoomName(header) {
       if (!header) return "";
       const title = header.cloneNode(true);
@@ -12941,13 +12967,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       return title.textContent?.trim() || "";
     }
     function getChatRoom() {
-      const roomIndicator = document.querySelector("div.css-13udsys.col-lg-6");
-      if (roomIndicator) {
-        const header2 = roomIndicator.querySelector("div.well-header.text-uppercase.css-12ztnbp");
-        if (header2) return readRoomName(header2);
-      }
-      const header = document.querySelector("div.well-header.text-uppercase.css-12ztnbp");
-      return readRoomName(header);
+      return getChatWindowEntries().find((entry) => ALLOWED_ROOMS.includes(entry.roomName))?.roomName || "";
     }
     function cleanupUI() {
       document.querySelectorAll(".sc-chat-toggle-btn").forEach((btn) => btn.remove());
@@ -12955,14 +12975,13 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
     }
     function scheduleInit(delay) {
       if (initTimer !== null) clearTimeout(initTimer);
-      initTimer = setTimeout(init5, delay);
+      initTimer = setTimeout(init6, delay);
     }
     function addToggleButtons() {
       if (!isEnabled3()) return;
-      const headers = document.querySelectorAll("div.well-header.text-uppercase.css-12ztnbp");
-      headers.forEach((header) => {
-        const roomName = readRoomName(header);
-        if (!ALLOWED_ROOMS.includes(roomName)) {
+      const allowedHeaders = new Set(getAllowedChatWindows().map((entry) => entry.header));
+      document.querySelectorAll(CHAT_ROOM_HEADER_SELECTOR).forEach((header) => {
+        if (!allowedHeaders.has(header)) {
           header.querySelector(".sc-chat-toggle-btn")?.remove();
           return;
         }
@@ -12981,14 +13000,14 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
           refreshAllContainers();
           refreshAllButtons();
           if (newState) {
-            findChatContainers().forEach((c) => scanContainer(c));
+            getAllowedChatWindows().forEach((entry) => entry.containers.forEach(scanContainer));
           }
           if (typeof refreshPageActionToggles === "function") refreshPageActionToggles();
         };
         header.appendChild(btn);
       });
     }
-    function init5() {
+    function init6() {
       if (initTimer !== null) {
         clearTimeout(initTimer);
         initTimer = null;
@@ -13001,20 +13020,21 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
         cleanupUI();
         return;
       }
-      injectStyles();
-      const room = getChatRoom();
-      if (!room) {
+      const chatWindows = getChatWindowEntries();
+      if (chatWindows.length === 0) {
         cleanupUI();
         scheduleInit(1e3);
         return;
       }
-      if (!ALLOWED_ROOMS.includes(room)) {
+      const allowedWindows = chatWindows.filter((entry) => ALLOWED_ROOMS.includes(entry.roomName));
+      if (allowedWindows.length === 0) {
         cleanupUI();
         return;
       }
+      injectStyles();
       addToggleButtons();
       refreshAllButtons();
-      const chatContainers = findChatContainers();
+      const chatContainers = Array.from(new Set(allowedWindows.flatMap((entry) => entry.containers)));
       if (chatContainers.length === 0) {
         scheduleInit(1e3);
         return;
@@ -13034,15 +13054,43 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       });
     }
     let lastUrl = location.href;
-    new MutationObserver(() => {
+    function isChatWindowNode(node) {
+      if (!node || node.nodeType !== 1) return false;
+      return node.matches(CHAT_ROOM_HEADER_SELECTOR) || node.matches(CHAT_CONTAINER_SELECTOR) || !!node.querySelector(CHAT_ROOM_HEADER_SELECTOR) || !!node.querySelector(CHAT_CONTAINER_SELECTOR);
+    }
+    function isPluginHeaderControl(node) {
+      if (!node) return false;
+      const element = node.nodeType === 1 ? node : node.parentElement;
+      return !!element?.closest(".sc-chat-toggle-btn, .sc-chat-block-quick");
+    }
+    function hasChatWindowChange(mutations) {
+      return mutations.some((mutation) => {
+        const target = mutation.target.nodeType === 1 ? mutation.target : mutation.target.parentElement;
+        const header = target?.closest?.(CHAT_ROOM_HEADER_SELECTOR);
+        const removedToggle = [...mutation.removedNodes].some((node) => {
+          if (node.nodeType !== 1) return false;
+          return node.matches(".sc-chat-toggle-btn") || !!node.querySelector(".sc-chat-toggle-btn");
+        });
+        if (header?.isConnected && removedToggle && ALLOWED_ROOMS.includes(readRoomName(header))) {
+          return true;
+        }
+        if (header && !isPluginHeaderControl(target) && [...mutation.addedNodes, ...mutation.removedNodes].some((node) => !isPluginHeaderControl(node))) {
+          return true;
+        }
+        return [...mutation.addedNodes, ...mutation.removedNodes].some(isChatWindowNode);
+      });
+    }
+    new MutationObserver((mutations) => {
       if (lastUrl !== location.href) {
         lastUrl = location.href;
         scheduleInit(500);
+      } else if (hasChatWindowChange(mutations)) {
+        scheduleInit(100);
       }
     }).observe(document, { subtree: true, childList: true });
     scheduleInit(1e3);
-    window.scChatAccessibilityRefresh = () => init5();
-    return { init: init5, getChatRoom, EMOJI_TEXT, ALLOWED_ROOMS };
+    window.scChatAccessibilityRefresh = () => init6();
+    return { init: init6, getChatRoom, EMOJI_TEXT, ALLOWED_ROOMS };
   })();
 
   // src/features/chatMessageBlocker.js
@@ -13057,6 +13105,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
     const CSS_ID = "sc-chatblock-css";
     const CHAT_CONTAINER_SEL = "div.css-xo2rg1.e1llepen2";
     const CHAT_CONTAINER_SEL_ALL = 'div.css-xo2rg1.e1llepen2, div[style*="column-reverse"][style*="overflow"]';
+    const CHAT_ROOM_HEADER_SELECTOR = "div.well-header";
     registerExportInfo({
       name: "\u804A\u5929\u5BA4\u5168\u5C40\u5C4F\u853D\u540D\u5355",
       scope: "global",
@@ -13373,7 +13422,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
     window.scChatBlockRefresh = () => {
       initAttempts = 0;
       syncCss();
-      init5();
+      init6();
       if (isEnabled3()) scanAll();
       else cleanupUI();
     };
@@ -13411,6 +13460,26 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       const byClass = document.querySelectorAll(CHAT_CONTAINER_SEL);
       if (byClass.length > 0) return byClass;
       return document.querySelectorAll('div[style*="column-reverse"][style*="overflow"]');
+    }
+    function findChatWindowEntries() {
+      const containers = Array.from(findChatContainers());
+      if (containers.length === 0) return [];
+      const entries = [];
+      document.querySelectorAll(CHAT_ROOM_HEADER_SELECTOR).forEach((header) => {
+        let scope = header.parentElement;
+        while (scope && scope !== document.body) {
+          const scopeContainers = containers.filter((container) => scope.contains(container));
+          if (scopeContainers.length > 0) {
+            const scopeHeaders = scope.querySelectorAll(CHAT_ROOM_HEADER_SELECTOR);
+            if (scopeHeaders.length === 1 && scopeHeaders[0] === header) {
+              entries.push({ header, containers: scopeContainers });
+              break;
+            }
+          }
+          scope = scope.parentElement;
+        }
+      });
+      return entries;
     }
     function isChatContainer(el) {
       if (!el || el.nodeType !== 1 || !el.matches) return false;
@@ -13560,7 +13629,16 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       updateQuickButtons();
     }
     function chatRoomHeaders() {
-      return Array.from(document.querySelectorAll("div.well-header.text-uppercase"));
+      if (findChatContainers().length === 0) {
+        document.querySelectorAll(`.${QUICK_CLASS}`).forEach((btn) => btn.remove());
+        return [];
+      }
+      const headers = findChatWindowEntries().map((entry) => entry.header);
+      const chatHeaders = new Set(headers);
+      document.querySelectorAll("." + QUICK_CLASS).forEach((btn) => {
+        if (!chatHeaders.has(btn.closest(CHAT_ROOM_HEADER_SELECTOR))) btn.remove();
+      });
+      return headers;
     }
     function insertBeforeTitle(header, btn) {
       let ref = header.firstChild;
@@ -13628,9 +13706,19 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       bodyObserver = new MutationObserver((muts) => {
         if (!isEnabled3()) return;
         for (const m of muts) {
+          const target = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+          const header = target && target.closest && target.closest(CHAT_ROOM_HEADER_SELECTOR);
+          const changedNodes = [...m.addedNodes, ...m.removedNodes];
+          const isQuickControl = (node) => {
+            const element = node && (node.nodeType === 1 ? node : node.parentElement);
+            return !!(element && element.closest && element.closest("." + QUICK_CLASS));
+          };
+          if (header && !isQuickControl(target) && changedNodes.some((node) => !isQuickControl(node))) {
+            updateQuickButtons();
+          }
           for (const n of m.addedNodes) {
             if (n.nodeType !== 1) continue;
-            const cont = n.matches && n.matches(CHAT_CONTAINER_SEL_ALL) ? n : n.closest ? n.closest(CHAT_CONTAINER_SEL_ALL) : null;
+            const cont = n.matches && n.matches(CHAT_CONTAINER_SEL_ALL) ? n : n.closest && n.closest(CHAT_CONTAINER_SEL_ALL) || n.querySelector && n.querySelector(CHAT_CONTAINER_SEL_ALL);
             if (cont && !observedContainers.has(cont)) {
               scanAll();
               return;
@@ -13646,7 +13734,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
         bodyObserver = null;
       }
     }
-    function init5() {
+    function init6() {
       if (observer3) {
         observer3.disconnect();
         observer3 = null;
@@ -13662,7 +13750,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       if (containers.length === 0) {
         if (initAttempts < 8) {
           initAttempts++;
-          containerWatchTimer = setTimeout(init5, 1e3);
+          containerWatchTimer = setTimeout(init6, 1e3);
         }
         return;
       }
@@ -13677,12 +13765,12 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
         lastUrl = location.href;
         initAttempts = 0;
         if (containerWatchTimer) clearTimeout(containerWatchTimer);
-        setTimeout(init5, 300);
+        setTimeout(init6, 300);
       }
     }).observe(document, { subtree: true, childList: true });
     setTimeout(() => {
       ensureCss();
-      init5();
+      init6();
     }, 500);
   })();
 
@@ -14528,7 +14616,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       openButton = null;
       openInputGroup = null;
       document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("keydown", onKeyDown2);
       window.removeEventListener("resize", onViewportChange);
       window.removeEventListener("scroll", onViewportChange, true);
       window.visualViewport?.removeEventListener("resize", onViewportChange);
@@ -14540,7 +14628,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       if (openPanel.contains(e.target) || openButton.contains(e.target)) return;
       closePanel();
     }
-    function onKeyDown(e) {
+    function onKeyDown2(e) {
       if (e.key === "Escape") {
         if (variantPopup) closeVariantPopup();
         else closePanel();
@@ -14565,7 +14653,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       startLayoutObserver();
       requestPanelPosition();
       document.addEventListener("pointerdown", onPointerDown, true);
-      document.addEventListener("keydown", onKeyDown);
+      document.addEventListener("keydown", onKeyDown2);
       window.addEventListener("resize", onViewportChange);
       window.addEventListener("scroll", onViewportChange, true);
       window.visualViewport?.addEventListener("resize", onViewportChange);
@@ -14638,6 +14726,426 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
     }
     setTimeout(start, 300);
   })();
+
+  // src/features/pageModuleConfig.js
+  (function() {
+    const PAGE_ACTIONS_CONFIG_KEY = "SC_PageActions_Settings";
+    registerExportInfo({
+      name: "\u9875\u9762\u529F\u80FD\u5F00\u5173\u8BBE\u7F6E",
+      scope: "global",
+      backup: true,
+      keys: [PAGE_ACTIONS_CONFIG_KEY]
+    });
+    window.isPageModuleEnabled = (key) => {
+      try {
+        const stored = localStorage.getItem(PAGE_ACTIONS_CONFIG_KEY);
+        if (stored === null) return true;
+        const config = JSON.parse(stored);
+        return config[key] !== false;
+      } catch (e) {
+        return true;
+      }
+    };
+    window.savePageModuleEnabled = (key, isEnabled3) => {
+      try {
+        const stored = localStorage.getItem(PAGE_ACTIONS_CONFIG_KEY) || "{}";
+        const config = JSON.parse(stored);
+        config[key] = isEnabled3;
+        localStorage.setItem(PAGE_ACTIONS_CONFIG_KEY, JSON.stringify(config));
+      } catch (e) {
+        console.error("\u4FDD\u5B58\u914D\u7F6E\u5931\u8D25", e);
+      }
+    };
+  })();
+
+  // src/features/chatHistoryScroll.js
+  var ROOM = '.e1llepen1 [role="region"][tabindex="0"]';
+  var EXPAND = ':scope > div:last-child > div > button[type="button"][role="button"]';
+  var INTENT_MS = 750;
+  var WHEEL_GESTURE_IDLE_MS = INTENT_MS;
+  var REQUEST_START_TIMEOUT_MS = 5e3;
+  var REQUEST_TIMEOUT_MS = 3e4;
+  var TOP_PX = 4;
+  var listeners;
+  var intent;
+  var touch;
+  var wheelGesture;
+  var restoreFocus;
+  var observerHookInstalled = false;
+  var historyStates = /* @__PURE__ */ new WeakMap();
+  var permission;
+  var historyObservers = /* @__PURE__ */ new WeakMap();
+  var activeHistoryRequests = /* @__PURE__ */ new Set();
+  function roomOf(target) {
+    return target?.closest?.(ROOM);
+  }
+  function sameRoom(state3) {
+    return state3.room.isConnected && state3.url === location.href && state3.label === state3.room.getAttribute("aria-label");
+  }
+  function nearTop(room) {
+    const max = Math.max(0, room.scrollHeight - room.clientHeight);
+    const reversed = getComputedStyle(room).flexDirection === "column-reverse";
+    return (reversed ? max + room.scrollTop : room.scrollTop) <= TOP_PX;
+  }
+  function historyRoom(target) {
+    const room = target?.parentElement;
+    return room?.matches?.(ROOM) && target === room.lastElementChild && room.querySelector(".e1llepen2") ? room : null;
+  }
+  function historyLoading(room) {
+    return !!room.lastElementChild?.firstElementChild && !room.querySelector(EXPAND);
+  }
+  function historyState(room) {
+    let state3 = historyStates.get(room);
+    if (!state3 || !sameRoom(state3)) {
+      if (state3) stopHistoryRequest(state3);
+      const label = room.getAttribute("aria-label");
+      state3 = {
+        room,
+        url: location.href,
+        label,
+        until: 0,
+        initial: !state3 || state3.label !== label
+      };
+      historyStates.set(room, state3);
+    }
+    return state3;
+  }
+  function stopHistoryRequest(state3) {
+    if (!state3.requestPending) return;
+    state3.requestPending = false;
+    state3.loadingSeen = false;
+    clearTimeout(state3.requestTimer);
+    state3.requestTimer = null;
+    state3.requestObserver?.disconnect();
+    state3.requestObserver = null;
+    activeHistoryRequests.delete(state3);
+    if (wheelGesture?.room === state3.room) wheelGesture = null;
+  }
+  function armHistoryRequest(state3) {
+    state3.requestPending = true;
+    state3.awaitingObserver = true;
+    state3.loadingSeen = false;
+    activeHistoryRequests.add(state3);
+    state3.requestTimer = setTimeout(() => stopHistoryRequest(state3), REQUEST_START_TIMEOUT_MS);
+  }
+  function watchHistoryRequest(state3) {
+    const check = () => {
+      if (!state3.requestPending) return;
+      if (!sameRoom(state3)) {
+        stopHistoryRequest(state3);
+        return;
+      }
+      if (historyLoading(state3.room)) {
+        if (!state3.loadingSeen) {
+          state3.loadingSeen = true;
+          clearTimeout(state3.requestTimer);
+          state3.requestTimer = setTimeout(() => stopHistoryRequest(state3), REQUEST_TIMEOUT_MS);
+        }
+      } else if (state3.loadingSeen) stopHistoryRequest(state3);
+    };
+    state3.awaitingObserver = false;
+    state3.loadingSeen = historyLoading(state3.room);
+    clearTimeout(state3.requestTimer);
+    state3.requestTimer = setTimeout(
+      () => stopHistoryRequest(state3),
+      state3.loadingSeen ? REQUEST_TIMEOUT_MS : REQUEST_START_TIMEOUT_MS
+    );
+    if (typeof MutationObserver === "function") {
+      state3.requestObserver = new MutationObserver(check);
+      state3.requestObserver.observe(state3.room, { childList: true, subtree: true });
+    }
+  }
+  function clearPermission() {
+    if (!permission) return;
+    const state3 = permission;
+    state3.until = 0;
+    permission = null;
+    if (!state3.requestPending || !state3.awaitingObserver) return;
+    if (historyLoading(state3.room)) {
+      watchHistoryRequest(state3);
+    } else stopHistoryRequest(state3);
+  }
+  function nextWheelGesture(room) {
+    const now = performance.now();
+    if (!wheelGesture || !sameRoom(wheelGesture) || wheelGesture.room !== room || now - wheelGesture.lastAt > WHEEL_GESTURE_IDLE_MS) {
+      wheelGesture = {
+        room,
+        url: location.href,
+        label: room.getAttribute("aria-label"),
+        lastAt: now,
+        granted: false
+      };
+    } else wheelGesture.lastAt = now;
+    return wheelGesture;
+  }
+  function permitHistory(room) {
+    const state3 = historyState(room);
+    if (state3.requestPending || historyLoading(room)) return false;
+    clearPermission();
+    permission = state3;
+    permission.initial = false;
+    permission.until = performance.now() + INTENT_MS;
+    armHistoryRequest(state3);
+    return true;
+  }
+  function trackHistoryTarget(record, target) {
+    const room = historyRoom(target);
+    if (!room) return;
+    record.rooms.set(target, { room, url: location.href, label: room.getAttribute("aria-label") });
+    let observers = historyObservers.get(target);
+    if (!observers) historyObservers.set(target, observers = /* @__PURE__ */ new Set());
+    observers.add(record);
+  }
+  function forgetHistoryTarget(record, target) {
+    const observers = historyObservers.get(target);
+    observers?.delete(record);
+    if (observers?.size === 0) historyObservers.delete(target);
+  }
+  function allowHistoryEntry(record, entry) {
+    const room = historyRoom(entry.target);
+    let owner = record.rooms.get(entry.target);
+    if (!room && !owner) return true;
+    if (!owner && room) {
+      trackHistoryTarget(record, entry.target);
+      owner = record.rooms.get(entry.target);
+    }
+    if (!entry.isIntersecting && record.targets.has(entry.target) && owner) {
+      const state4 = historyStates.get(owner.room);
+      if (state4?.awaitingObserver && permission === state4) {
+        stopHistoryRequest(state4);
+        clearPermission();
+      }
+      return false;
+    }
+    if (!record.targets.has(entry.target) || !room || !sameRoom(owner)) return false;
+    const state3 = historyState(room);
+    if (state3.requestPending && (!state3.awaitingObserver || permission !== state3)) return false;
+    const awaitingRequest = state3.requestPending;
+    const initial = state3.initial;
+    state3.initial = false;
+    if (historyLoading(room) || room.querySelector(EXPAND)) {
+      state3.until = 0;
+      return false;
+    }
+    if (!initial && (document.hidden || !state3.until || performance.now() > state3.until)) return false;
+    state3.until = 0;
+    if (awaitingRequest) state3.awaitingObserver = false;
+    if (permission === state3) permission = null;
+    if (intent?.room === room) intent = null;
+    watchHistoryRequest(state3);
+    return true;
+  }
+  function installHistoryGuard() {
+    if (observerHookInstalled) return;
+    const pageWindow = typeof unsafeWindow === "undefined" ? window : unsafeWindow;
+    const NativeObserver = pageWindow.IntersectionObserver;
+    if (typeof NativeObserver !== "function") return;
+    const records = /* @__PURE__ */ new WeakMap();
+    class HistoryObserver extends NativeObserver {
+      constructor(callback, options) {
+        const record = { observer: null, targets: /* @__PURE__ */ new Set(), rooms: /* @__PURE__ */ new WeakMap() };
+        super(typeof callback !== "function" ? callback : (entries, observer3) => {
+          if (!listeners) return callback.call(observer3, entries, observer3);
+          const allowed = entries.filter((entry) => allowHistoryEntry(record, entry));
+          if (allowed.length) callback.call(observer3, allowed.length === entries.length ? entries : allowed, observer3);
+        }, options);
+        record.observer = this;
+        records.set(this, record);
+      }
+      observe(target) {
+        super.observe(target);
+        const record = records.get(this);
+        record.targets.add(target);
+        trackHistoryTarget(record, target);
+      }
+      unobserve(target) {
+        super.unobserve(target);
+        const record = records.get(this);
+        record.targets.delete(target);
+        forgetHistoryTarget(record, target);
+      }
+      disconnect() {
+        super.disconnect();
+        const record = records.get(this);
+        for (const target of record.targets) forgetHistoryTarget(record, target);
+        record.targets.clear();
+      }
+    }
+    pageWindow.IntersectionObserver = HistoryObserver;
+    observerHookInstalled = true;
+  }
+  function recheckHistory(room) {
+    const target = room.lastElementChild;
+    for (const record of [...historyObservers.get(target) || []]) {
+      const owner = record.rooms.get(target);
+      if (!record.targets.has(target) || owner?.label !== room.getAttribute("aria-label")) continue;
+      record.observer.unobserve(target);
+      record.observer.observe(target);
+    }
+  }
+  function preserveInputFocus(room) {
+    const input = document.activeElement;
+    if (!input?.matches("input, textarea") && !input?.isContentEditable) return;
+    restoreFocus?.();
+    const focus = new AbortController();
+    const options = { capture: true, signal: focus.signal };
+    const timer2 = setTimeout(stop, 1e3);
+    restoreFocus = stop;
+    room.addEventListener("focus", () => {
+      stop();
+      if (input.isConnected) input.focus({ preventScroll: true });
+    }, { signal: focus.signal });
+    document.addEventListener("pointerdown", stop, options);
+    document.addEventListener("keydown", stop, options);
+    function stop() {
+      clearTimeout(timer2);
+      focus.abort();
+      restoreFocus = null;
+    }
+  }
+  function expandAtTop(room) {
+    if (intent?.room !== room || !sameRoom(intent) || performance.now() > intent.until) return;
+    const { button, gesture } = intent;
+    if (gesture?.granted) {
+      intent = null;
+      return;
+    }
+    if (document.hidden || historyState(room).requestPending || historyLoading(room) || !nearTop(room)) return;
+    if (button && (button !== room.querySelector(EXPAND) || button.disabled || button.closest('[hidden], [aria-hidden="true"], [inert]') || !button.getClientRects().length || getComputedStyle(button).visibility !== "visible")) return;
+    intent = null;
+    if (gesture) gesture.granted = true;
+    if (!permitHistory(room)) return;
+    if (button) {
+      preserveInputFocus(room);
+      button.click();
+    } else recheckHistory(room);
+  }
+  function scrollTowardHistory(room, gesture) {
+    if (!room?.querySelector(".e1llepen2")) return;
+    if (gesture?.granted) {
+      intent = null;
+      return;
+    }
+    if (historyState(room).requestPending) {
+      intent = null;
+      return;
+    }
+    if (historyLoading(room)) {
+      intent = null;
+      clearPermission();
+      return;
+    }
+    const button = room.querySelector(EXPAND);
+    intent = {
+      room,
+      button,
+      gesture,
+      url: location.href,
+      label: room.getAttribute("aria-label"),
+      until: performance.now() + INTENT_MS
+    };
+    expandAtTop(room);
+  }
+  function onClick(event) {
+    if (!event.isTrusted || document.hidden) return;
+    const button = event.target?.closest?.('button[type="button"][role="button"]');
+    const room = roomOf(button);
+    if (!room || button !== room.querySelector(EXPAND) || button.disabled) return;
+    intent = null;
+    permitHistory(room);
+  }
+  function onWheel(event) {
+    if (!event.isTrusted || event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+    if (event.deltaY < 0) {
+      const room = roomOf(event.target);
+      if (room) scrollTowardHistory(room, nextWheelGesture(room));
+    } else {
+      intent = null;
+      wheelGesture = null;
+      clearPermission();
+    }
+  }
+  function onScroll(event) {
+    if (event.target === intent?.room) expandAtTop(event.target);
+  }
+  function onKeyDown(event) {
+    if (!event.isTrusted || event.repeat || !["ArrowUp", "PageUp", "Home"].includes(event.key) || event.target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+    const room = roomOf(event.target);
+    if (room) scrollTowardHistory(room, {
+      room,
+      url: location.href,
+      label: room.getAttribute("aria-label"),
+      granted: false
+    });
+  }
+  function onTouchStart(event) {
+    intent = touch = null;
+    const room = roomOf(event.target);
+    if (!event.isTrusted || !room || event.touches.length !== 1) return;
+    const point = event.touches[0];
+    touch = {
+      room,
+      url: location.href,
+      label: room.getAttribute("aria-label"),
+      id: point.identifier,
+      x: point.clientX,
+      y: point.clientY,
+      granted: false
+    };
+  }
+  function onTouchMove(event) {
+    if (!event.isTrusted || !touch || !sameRoom(touch) || event.touches.length !== 1) return;
+    const point = event.touches[0];
+    if (point.identifier !== touch.id) return;
+    const dx = point.clientX - touch.x;
+    const dy = point.clientY - touch.y;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 5) return;
+    touch.x = point.clientX;
+    touch.y = point.clientY;
+    if (dy > Math.abs(dx)) scrollTowardHistory(touch.room, touch);
+    else {
+      intent = null;
+      clearPermission();
+    }
+  }
+  function resetGesture() {
+    intent = touch = null;
+    wheelGesture = null;
+    clearPermission();
+    restoreFocus?.();
+  }
+  function init5() {
+    if (listeners) return;
+    listeners = new AbortController();
+    installHistoryGuard();
+    const options = { capture: true, passive: true, signal: listeners.signal };
+    document.addEventListener("wheel", onWheel, options);
+    document.addEventListener("click", onClick, options);
+    document.addEventListener("scroll", onScroll, options);
+    document.addEventListener("keydown", onKeyDown, options);
+    document.addEventListener("touchstart", onTouchStart, options);
+    document.addEventListener("touchmove", onTouchMove, options);
+    document.addEventListener("touchend", () => {
+      touch = null;
+    }, options);
+    document.addEventListener("touchcancel", resetGesture, options);
+    document.addEventListener("visibilitychange", resetGesture, options);
+    window.addEventListener("pagehide", resetGesture, options);
+  }
+  function destroy4() {
+    listeners?.abort();
+    listeners = null;
+    resetGesture();
+    for (const state3 of activeHistoryRequests) stopHistoryRequest(state3);
+    historyStates = /* @__PURE__ */ new WeakMap();
+  }
+  function refresh() {
+    if (window.isPageModuleEnabled("chatHistoryScroll")) init5();
+    else destroy4();
+  }
+  window.SC_Modules = window.SC_Modules || {};
+  window.SC_Modules.chatHistoryScroll = { init: init5, destroy: destroy4, refresh };
+  refresh();
 
   // src/features/reversePurchasePrice.js
   var SETTINGS_KEY = "SC-ReversePurchasePrice-Settings";
@@ -15683,11 +16191,11 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
         setStatus("\u7F3A\u5C11\u57FA\u7840\u6570\u636E\u6216\u9886\u57DF\u6570\u636E\uFF0C\u8BF7\u5148\u66F4\u65B0\u6570\u636E", "error");
       }
     }
-    function init5(container) {
+    function init6(container) {
       const target = typeof container === "string" ? document.querySelector(container) : container;
       if (!(target instanceof Element)) return false;
       if (mountedRoot === target && uiRoot?.isConnected) return true;
-      destroy4();
+      destroy5();
       mountedRoot = target;
       renderUi(target);
       return true;
@@ -15716,22 +16224,22 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       dialog.append(header, content);
       overlay.appendChild(dialog);
       document.body.appendChild(overlay);
-      closeButton.addEventListener("click", destroy4);
+      closeButton.addEventListener("click", destroy5);
       overlay.addEventListener("click", (event) => {
-        if (event.target === overlay) destroy4();
+        if (event.target === overlay) destroy5();
       });
-      if (!init5(content)) {
+      if (!init6(content)) {
         overlay.remove();
         return false;
       }
       temporaryOverlay = overlay;
       temporaryKeyHandler = (event) => {
-        if (event.key === "Escape") destroy4();
+        if (event.key === "Escape") destroy5();
       };
       document.addEventListener("keydown", temporaryKeyHandler);
       return true;
     }
-    function destroy4() {
+    function destroy5() {
       uiRequestSequence++;
       requestSequence++;
       for (const pending2 of pendingRequests.values()) {
@@ -15760,9 +16268,9 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       return saveSettings(settings);
     }
     return {
-      init: init5,
+      init: init6,
       openTemporaryPage,
-      destroy: destroy4,
+      destroy: destroy5,
       calculate,
       getSettings,
       saveSettings: updateSettings
@@ -15862,37 +16370,6 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       }
     };
     return { checkAndUpdate };
-  })();
-
-  // src/features/pageModuleConfig.js
-  (function() {
-    const PAGE_ACTIONS_CONFIG_KEY = "SC_PageActions_Settings";
-    registerExportInfo({
-      name: "\u9875\u9762\u529F\u80FD\u5F00\u5173\u8BBE\u7F6E",
-      scope: "global",
-      backup: true,
-      keys: [PAGE_ACTIONS_CONFIG_KEY]
-    });
-    window.isPageModuleEnabled = (key) => {
-      try {
-        const stored = localStorage.getItem(PAGE_ACTIONS_CONFIG_KEY);
-        if (stored === null) return true;
-        const config = JSON.parse(stored);
-        return config[key] !== false;
-      } catch (e) {
-        return true;
-      }
-    };
-    window.savePageModuleEnabled = (key, isEnabled3) => {
-      try {
-        const stored = localStorage.getItem(PAGE_ACTIONS_CONFIG_KEY) || "{}";
-        const config = JSON.parse(stored);
-        config[key] = isEnabled3;
-        localStorage.setItem(PAGE_ACTIONS_CONFIG_KEY, JSON.stringify(config));
-      } catch (e) {
-        console.error("\u4FDD\u5B58\u914D\u7F6E\u5931\u8D25", e);
-      }
-    };
   })();
 
   // src/index.js
@@ -16480,6 +16957,9 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
             if (typeof window.scChatBlockRefresh === "function") {
               window.scChatBlockRefresh();
             }
+            if (key === "chatHistoryScroll") {
+              window.SC_Modules?.chatHistoryScroll?.refresh();
+            }
           };
           const initialConfig = JSON.parse(localStorage.getItem("SC_PageActions_Settings") || "{}");
           const isEnabled3 = initialConfig[key] !== void 0 ? initialConfig[key] !== false : defaultEnabled;
@@ -16776,12 +17256,12 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
           dialog.append(header, body);
           overlay.appendChild(dialog);
           document.body.appendChild(overlay);
-          const onKeyDown = (ev) => {
+          const onKeyDown2 = (ev) => {
             if (ev.key === "Escape") closeModal();
           };
           const closeModal = () => {
             document.body.style.overflow = prevBodyOverflow;
-            document.removeEventListener("keydown", onKeyDown);
+            document.removeEventListener("keydown", onKeyDown2);
             overlay.remove();
             chatBlockRefreshEntryCount();
           };
@@ -16789,7 +17269,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
           overlay.addEventListener("click", (ev) => {
             if (ev.target === overlay) closeModal();
           });
-          document.addEventListener("keydown", onKeyDown);
+          document.addEventListener("keydown", onKeyDown2);
           renderList();
           chatBlockRefreshEntryCount();
         };
@@ -16923,7 +17403,8 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
           { type: "toggle", key: "paQuestAnswers", label: "PA\u4EFB\u52A1\u7B54\u6848", defaultEnabled: true },
           { type: "toggle", key: "snipboardPreview", label: "Snipboard\u56FE\u7247\u9884\u89C8", defaultEnabled: true },
           { type: "toggle", key: "chatInputExpander", label: "\u804A\u5929\u8F93\u5165\u6846\u81EA\u52A8\u6269\u5927\uFF08\u6D4B\u8BD5\uFF09", defaultEnabled: true, subContent: createChatInputHeightControls },
-          { type: "toggle", key: "chatEmojiPicker", label: "\u804A\u5929\u8868\u60C5\u9009\u62E9\u5668", defaultEnabled: true }
+          { type: "toggle", key: "chatEmojiPicker", label: "\u804A\u5929\u8868\u60C5\u9009\u62E9\u5668", defaultEnabled: true },
+          { type: "toggle", key: "chatHistoryScroll", label: "\u4E0A\u6EDA\u52A0\u8F7D\u804A\u5929\u5386\u53F2" }
         ];
         const ITEMS_PER_PAGE = 5;
         let currentPage = 0;
@@ -19593,7 +20074,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
         }
         return createToggleSection(label, containerDiv, true);
       }
-      const init5 = () => {
+      const init6 = () => {
         const isMobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
         let resizer;
         const d12 = DM();
@@ -19777,10 +20258,10 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
           let isDragging = false, startX, startY, startLeft, startTop;
           header.addEventListener("touchstart", (e) => {
             if (e.target === closeBtn) return;
-            const touch = e.touches[0];
+            const touch2 = e.touches[0];
             isDragging = true;
-            startX = touch.clientX;
-            startY = touch.clientY;
+            startX = touch2.clientX;
+            startY = touch2.clientY;
             const rect = container.getBoundingClientRect();
             startLeft = rect.left;
             startTop = rect.top;
@@ -19790,9 +20271,9 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
           });
           window.addEventListener("touchmove", (e) => {
             if (!isDragging) return;
-            const touch = e.touches[0];
-            let newLeft = startLeft + (touch.clientX - startX);
-            let newTop = startTop + (touch.clientY - startY);
+            const touch2 = e.touches[0];
+            let newLeft = startLeft + (touch2.clientX - startX);
+            let newTop = startTop + (touch2.clientY - startY);
             newLeft = Math.min(Math.max(newLeft, 0), window.innerWidth - container.offsetWidth);
             newTop = Math.min(Math.max(newTop, 0), window.innerHeight - container.offsetHeight);
             container.style.left = newLeft + "px";
@@ -19823,7 +20304,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       });
       return {
         show() {
-          if (!container) init5();
+          if (!container) init6();
           else container.style.display = "flex";
           renderResult();
         },
@@ -20421,15 +20902,15 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       const observer3 = new MutationObserver(() => {
         if (isExecPage()) injectCOOButton();
       });
-      function init5() {
+      function init6() {
         if (typeof window.isPageModuleEnabled === "function" && !window.isPageModuleEnabled("cooProfit")) return;
         observer3.observe(document.body, { childList: true, subtree: true });
         if (isExecPage()) injectCOOButton();
       }
       if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", init5);
+        document.addEventListener("DOMContentLoaded", init6);
       } else {
-        init5();
+        init6();
       }
     })();
     (function() {
@@ -20540,18 +21021,18 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
           setTimeout(function() {
             overlay.remove();
           }, 200);
-          document.removeEventListener("keydown", onKeyDown);
+          document.removeEventListener("keydown", onKeyDown2);
           activeLightbox = null;
           if (fromHistory !== true && historyToken && location.href === pageUrl && history.state?.[HISTORY_KEY] === historyToken) {
             closingPageUrl = pageUrl;
             history.back();
           }
         }
-        function onKeyDown(e) {
+        function onKeyDown2(e) {
           if (e.key === "Escape") closeLightbox();
         }
         overlay.addEventListener("click", closeLightbox);
-        document.addEventListener("keydown", onKeyDown);
+        document.addEventListener("keydown", onKeyDown2);
         activeLightbox = { close: closeLightbox, pageUrl, historyToken };
         var viewport = document.createElement("div");
         viewport.style.cssText = "width:90vw;height:90vh;display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:default;";
@@ -20720,7 +21201,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       }
       var observer3 = null;
       var initAttempted = false;
-      function init5() {
+      function init6() {
         if (initAttempted) return;
         initAttempted = true;
         if (!isEnabled3()) return;
@@ -20762,11 +21243,11 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
             observer3.disconnect();
             observer3 = null;
           }
-          setTimeout(init5, 300);
+          setTimeout(init6, 300);
         }
       }).observe(document, { subtree: true, childList: true });
-      setTimeout(init5, 500);
-      return { init: init5 };
+      setTimeout(init6, 500);
+      return { init: init6 };
     })();
     (function() {
       "use strict";
@@ -20934,7 +21415,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
           outerContainer
         };
       }
-      function init5() {
+      function init6() {
         if (!isEnabled3()) return;
         injectStyles();
       }
@@ -21261,7 +21742,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       window.addEventListener("resize", refreshRestingViewport);
       window.visualViewport?.addEventListener("resize", refreshRestingViewport);
       window.addEventListener("orientationchange", refreshRestingViewport);
-      init5();
+      init6();
       window.scChatInputExpanderApplyStyles = function() {
         if (!isEnabled3()) {
           collapseAll();
@@ -21431,4 +21912,4 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
   })();
 })();
 
-// @changelog 优化数据请求
+// @changelog 新增聊天室向上滚动加载历史记录，避免重复请求；修复共享 CSS 迁移后自动数量按钮、聊天室多窗口色弱辅助与屏蔽入口、聊天室标题切换按钮，以及销售办公室交付按钮的显示或定位问题。
