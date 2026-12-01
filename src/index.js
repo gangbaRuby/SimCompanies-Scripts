@@ -5493,13 +5493,33 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
 
         // 初始化
         var observer = null;
-        var initAttempted = false;
+        var observedContainers = [];
+        var initTimer = null;
+
+        function destroy() {
+            if (observer) { observer.disconnect(); observer = null; }
+            observedContainers = [];
+            if (initTimer !== null) { clearTimeout(initTimer); initTimer = null; }
+        }
+
+        function scheduleInit(delay) {
+            if (initTimer !== null) return;
+            initTimer = setTimeout(function () {
+                initTimer = null;
+                init();
+            }, delay);
+        }
 
         function init() {
-            if (initAttempted) return;
-            initAttempted = true;
-
-            if (!isEnabled()) return;
+            if (!isEnabled()) { destroy(); return; }
+            var containers = Array.from(findChatContainers());
+            // 刷新时容器可能尚未挂载；同 URL 下 React 也可能替换或新增聊天窗口。
+            if (containers.length === observedContainers.length && containers.every(function (container, index) {
+                return container === observedContainers[index];
+            })) return;
+            destroy();
+            if (containers.length === 0) return;
+            observedContainers = containers;
 
             // 注入或更新样式配置
             injectStyles();
@@ -5508,8 +5528,6 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
             scanAll();
 
             // 监听变化
-            if (observer) observer.disconnect();
-
             observer = new MutationObserver(function (mutations) {
                 if (!isEnabled()) return;
                 for (var mi = 0; mi < mutations.length; mi++) {
@@ -5532,7 +5550,6 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
             });
 
             // 观察聊天容器
-            var containers = findChatContainers();
             for (var i = 0; i < containers.length; i++) {
                 observer.observe(containers[i], { childList: true, subtree: true });
             }
@@ -5546,16 +5563,20 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
             }
             if (lastUrl !== location.href) {
                 lastUrl = location.href;
-                initAttempted = false;
-                if (observer) { observer.disconnect(); observer = null; }
-                setTimeout(init, 300);
+                destroy();
+                if (isEnabled()) scheduleInit(300);
+            } else if (!isEnabled()) {
+                destroy();
+            } else {
+                // 沿用现有文档监听补挂载，不增加常驻轮询；普通消息不会重建监听。
+                scheduleInit(100);
             }
         }).observe(document, { subtree: true, childList: true });
 
         // 延迟启动
-        setTimeout(init, 500);
+        scheduleInit(500);
 
-        return { init };
+        return { init, destroy };
     })();
 
     // ======================
