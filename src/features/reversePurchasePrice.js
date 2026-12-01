@@ -236,7 +236,7 @@ const ReversePurchasePrice = (function () {
                     Math.pow(productionCost - modeledData.modeledProductionCostPerUnit, 2);
                 const adjusted = fixedCost -
                     Math.pow(price - productionCost, 2) * curve;
-                return (quantity * ((price - modeledData.modeledProductionCostPerUnit) * 3600) - storeWages) /
+                return quantity * ((price - modeledData.modeledProductionCostPerUnit) * 3600) /
                     (adjusted + storeWages);
             }
 
