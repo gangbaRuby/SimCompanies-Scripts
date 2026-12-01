@@ -83,7 +83,7 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
                 const o = (n + e) / ((t - a) * (t - a));
                 return e - (r - t) * (r - t) * o;
             };
-            const qpt = (e, t, r, n, a = 1) => (a * ((n - t) * 3600) - r) / (e + r);
+            const qpt = (e, t, r, n, a = 1) => a * ((n - t) * 3600) / (e + r);
             const Bpt = (e, t, r, n, a, o) => {
                 const g = RETAIL_ADJUSTMENT[e] ?? 1;
                 const s = Math.min(Math.max(2 - n, 0), 2),
@@ -198,7 +198,7 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
                 const o = (n + e) / ((t - a) * (t - a));
                 return e - (r - t) * (r - t) * o;
             };
-            const qpt = (e, t, r, n, a = 1) => (a * ((n - t) * 3600) - r) / (e + r);
+            const qpt = (e, t, r, n, a = 1) => a * ((n - t) * 3600) / (e + r);
             const Bpt = (e, t, r, n, a, o) => {
                 const g = RETAIL_ADJUSTMENT[e] ?? 1;
                 const s = Math.min(Math.max(2 - n, 0), 2),

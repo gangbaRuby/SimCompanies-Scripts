@@ -165,7 +165,7 @@ const MESSAGE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 512 512" styl
             const o = (n + e) / ((t - a) * (t - a));
             return e - (r - t) * (r - t) * o;
         };
-        const qpt = (e, t, r, n, a = 1) => (a * ((n - t) * 3600) - r) / (e + r);
+        const qpt = (e, t, r, n, a = 1) => a * ((n - t) * 3600) / (e + r);
         const Bpt = (e, t, r, n, a, o) => {
             const g = RETAIL_ADJUSTMENT[e] ?? 1;
             const s = Math.min(Math.max(2 - n, 0), 2),

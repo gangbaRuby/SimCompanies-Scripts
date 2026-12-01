@@ -90,7 +90,7 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
         const o = (n + e) / ((t - a) * (t - a));
         return e - (r - t) * (r - t) * o;
     };
-    const qpt = (e, t, r, n, a = 1) => (a * ((n - t) * 3600) - r) / (e + r);
+    const qpt = (e, t, r, n, a = 1) => a * ((n - t) * 3600) / (e + r);
     const Bpt = (e, t, r, n, a, o) => {
         const g = RETAIL_ADJUSTMENT[e] ?? 1;
         const s = Math.min(Math.max(2 - n, 0), 2), l = Math.max(0.9, s / 2 + 0.5), c = r / 12;
@@ -2503,7 +2503,7 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
             const overhead = (modeledData.modeledStoreWages ?? 0) / Math.pow(productionCost - modeledData.modeledProductionCostPerUnit, 2);
             const adjusted = fixedCost -
                 (price - productionCost) * (price - productionCost) * overhead;
-            const seconds = (quantity * ((price - modeledData.modeledProductionCostPerUnit) * 3600) - (modeledData.modeledStoreWages ?? 0)) /
+            const seconds = quantity * ((price - modeledData.modeledProductionCostPerUnit) * 3600) /
                 (adjusted + (modeledData.modeledStoreWages ?? 0));
             if (!Number.isFinite(seconds) || seconds <= 0) return NaN;
             let duration = seconds / acceleration / size;
@@ -2645,7 +2645,7 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
             const o = (n + e) / ((t - a) * (t - a));
             return e - (r - t) * (r - t) * o;
         };
-        const qpt = (e, t, r, n, a = 1) => (a * ((n - t) * 3600) - r) / (e + r);
+        const qpt = (e, t, r, n, a = 1) => a * ((n - t) * 3600) / (e + r);
         const Bpt = (e, t, r, n, a, o) => {
             const g = RETAIL_ADJUSTMENT[e] ?? 1;
             const s = Math.min(Math.max(2 - n, 0), 2),
