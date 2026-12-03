@@ -524,6 +524,9 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
         async function processAllCards(cards, forceReset = false) {
             if (!cards || cards.length === 0) return;
 
+            const highPriceRules = getParsedRules();
+            const fixedPriceCards = new Set();
+
             const realmId = getRealmIdFromLink();
             const constantsKey = 'SimcompaniesConstantsData';
             const regionKey = `SimcompaniesRetailCalculation_${realmId}`;
@@ -611,11 +614,31 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
                     delete card.__mpValue;
                     delete card.__isRetail;
                     delete card.__contractUnitPrice;
+                    delete card.__skipMpForFixedPrice;
                 }
 
                 card.__contractSignature = currentSignature;
 
                 const resourceId = parseInt(data.dbLetter);
+
+                const individualRule = getIndividualContractRule(data, highPriceRules);
+                const skipMp = highPriceRules.skipMpForFixedPrice && individualRule?.type === 'absolute';
+                if (skipMp) {
+                    fixedPriceCards.add(card);
+                    card.__resourceId = data.dbLetter;
+                    card.__contractUnitPrice = Number(data.unitPrice);
+                    card.__skipMpForFixedPrice = true;
+                    delete card.__mpPercent;
+                    delete card.__mpValue;
+                    delete card.__mpBestQuality;
+                    delete card.__mpNotes;
+                    card.__mpPending = false;
+                    delete card.__marketMaxProfit;
+                    delete card.__marketMaxPrice;
+                    delete card.__marketMaxQuality;
+                } else {
+                    delete card.__skipMpForFixedPrice;
+                }
 
                 card.setAttribute('data-found', 'true');
                 card.removeAttribute('data-retry');
@@ -627,12 +650,21 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
                 }
 
                 const isRetail = Object.values(SCD.data.SALES).some(arr => arr.includes(resourceId));
+                card.__isRetail = isRetail;
 
                 // 标记 MP 待处理（时利润先展示）
-                if (isRetail) card.__mpPending = true;
+                if (isRetail && !skipMp) card.__mpPending = true;
 
-                cardInfos.push({ card, data, isRetail });
+                cardInfos.push({ card, data, isRetail, skipMp });
                 uniqueResourceIds.add(data.dbLetter);
+            }
+
+            if (fixedPriceCards.size > 0) {
+                mpFetchSequence++;
+                pendingMarketCards.clear();
+                for (const card of fixedPriceCards) {
+                    checkAndApplyDoubleConfirm(card);
+                }
             }
 
             if (cardInfos.length === 0) return;
@@ -665,20 +697,21 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
             }
 
             // 为非零售物品提前注入 MP 占位符（与时利润计算并行展示）
-            for (const { card, isRetail } of cardInfos) {
-                if (!isRetail) {
+            for (const { card, isRetail, skipMp } of cardInfos) {
+                if (!isRetail && !skipMp) {
                     card.__mpPending = true;
                     injectMpPlaceholder(card);
                 }
             }
 
             // === 流程 B：MP 数据 — 后台拉取，完成后更新显示 ===
-            fetchMpDataAndUpdate(cardInfos, realmId, SCD, SRC);
+            fetchMpDataAndUpdate(cardInfos.filter(info => !info.skipMp), realmId, SCD, SRC);
         }
 
         // --- 后台拉取 MP 数据并更新卡片显示（与利润计算并行） ---
         async function fetchMpDataAndUpdate(cardInfos, realmId, SCD, SRC) {
             const sequence = ++mpFetchSequence;
+            pendingMarketCards.clear();
             const cardInfosByResource = new Map();
             for (const cardInfo of cardInfos) {
                 const rid = cardInfo.data.dbLetter;
@@ -694,7 +727,6 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
             const displaySettings = getContractDisplaySettings();
             const marketMaxProfitEnabled = displaySettings.marketMaxProfit || displaySettings.exchangeLink;
 
-            pendingMarketCards.clear();
             let customBonuses = null;
             if (marketMaxProfitEnabled) {
                 const pageActionsConfig = JSON.parse(localStorage.getItem('SC_PageActions_Settings') || '{}');
@@ -739,7 +771,7 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
                     }
                     card.__mpPending = false;
 
-                    if (marketMaxProfitEnabled && isRetail && marketResult.data && marketResult.data.length > 0) {
+                    if (!card.__skipMpForFixedPrice && marketMaxProfitEnabled && isRetail && marketResult.data && marketResult.data.length > 0) {
                         const cid = marketCardIdCounter++;
                         pendingMarketCards.set(cid, {
                             card,
@@ -1015,7 +1047,7 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
         }
 
         function shouldShowExchangeLink(card) {
-            if (!getContractDisplaySettings().exchangeLink || card.__resourceId == null) return false;
+            if (card.__skipMpForFixedPrice || !getContractDisplaySettings().exchangeLink || card.__resourceId == null) return false;
 
             if (card.__isRetail === true) {
                 const marketMaxProfit = Number(card.__marketMaxProfit);
@@ -1433,6 +1465,7 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
                 delete card.__mpValue;
                 delete card.__mpBestQuality;
                 delete card.__mpPending;
+                delete card.__skipMpForFixedPrice;
                 delete card.__isRetail;
                 delete card.__contractUnitPrice;
                 delete card.__marketMaxProfit;
@@ -1597,7 +1630,9 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
             const dPh = DM();
             let mpHtml = '';
             const displaySettings = getContractDisplaySettings();
-            if (card.__mpPending) {
+            if (card.__skipMpForFixedPrice) {
+                mpHtml = '';
+            } else if (card.__mpPending) {
                 mpHtml = `<span class="sc-mp-part" style="color:${dPh ? '#aaa' : '#888'};white-space:nowrap;"> | MP计算中...</span>`;
             } else {
                 // 先构建 MP-% 部分（始终显示）
@@ -1617,7 +1652,7 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
                 }
                 // 开关开启时追加市场最大时利
                 let mmpPartHtml = '';
-                if (displaySettings.marketMaxProfit && card.__marketMaxProfit != null && isFinite(card.__marketMaxProfit)) {
+                if (!card.__skipMpForFixedPrice && displaySettings.marketMaxProfit && card.__marketMaxProfit != null && isFinite(card.__marketMaxProfit)) {
                     const mmp = card.__marketMaxProfit;
                     const mmpColor = mmp < 0 ? 'color:#ff1744;' : 'color:#4caf50;';
                     let mmpNote = '';
@@ -1645,6 +1680,10 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
 
         // --- 更新卡片上的 MP 信息显示 ---
         function updateCardMpDisplay(card, mpPercent, mpValue, mpNotes) {
+            if (card.__skipMpForFixedPrice) {
+                checkAndApplyDoubleConfirm(card);
+                return;
+            }
             const displayEl = card.__profitDisplayEl;
             if (!displayEl) {
                 // 如果没有时利润显示元素，创建仅 MP 的显示
@@ -1683,7 +1722,7 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
 
             // 2. 开关开启时追加市场最大时利
             let mmpPartHtml = '';
-            if (displaySettings.marketMaxProfit && card.__marketMaxProfit != null && isFinite(card.__marketMaxProfit)) {
+            if (!card.__skipMpForFixedPrice && displaySettings.marketMaxProfit && card.__marketMaxProfit != null && isFinite(card.__marketMaxProfit)) {
                 const mmp = card.__marketMaxProfit;
                 const mmpColor = mmp < 0 ? 'color:#ff1744;' : 'color:#4caf50;';
                 let mmpNote = '';
@@ -1716,6 +1755,11 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
 
         // --- 非零售物品的完整注入（仅 MP，无时利润） ---
         function injectHourlyProfitLegacy(card, profitValue, mpPercent, mpValue, mpNotes) {
+            if (card.__skipMpForFixedPrice) {
+                mpPercent = null;
+                mpValue = null;
+                mpNotes = null;
+            }
             const infoDiv = Array.from(card.querySelectorAll('div'))
                 .find(div => div.textContent?.includes('@') && div.querySelector('b'));
 
@@ -1763,7 +1807,7 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
             }
 
             // 2. 开关开启时追加市场最大时利
-            if (displaySettings.marketMaxProfit && card.__marketMaxProfit != null && isFinite(card.__marketMaxProfit)) {
+            if (!card.__skipMpForFixedPrice && displaySettings.marketMaxProfit && card.__marketMaxProfit != null && isFinite(card.__marketMaxProfit)) {
                 if (displayText) displayText += ' |';
                 const mmp = card.__marketMaxProfit;
                 const mmpColor = mmp < 0 ? 'color:#ff1744;' : 'color:#4caf50;';
@@ -1962,7 +2006,8 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
             const settings = JSON.parse(localStorage.getItem('SC_Contract_HighPrice_Settings') || '{"global":"-0","individual":""}');
             const parsed = {
                 global: null,
-                individual: new Map()
+                individual: new Map(),
+                skipMpForFixedPrice: settings.skipMpForFixedPrice === true
             };
 
             if (settings.global) {
@@ -2021,21 +2066,27 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
             return parsed;
         }
 
+        function getIndividualContractRule(data, rules) {
+            if (!data || !data.dbLetter) return null;
+            const itemId = parseInt(data.dbLetter);
+            const quality = data.quality !== null && data.quality !== undefined ? data.quality : 0;
+            return rules.individual.get(String(itemId) + '_' + String(quality)) || null;
+        }
+
         function isContractHighPrice(card) {
             const data = parseContractCard(card);
             if (!data || !data.dbLetter) return false;
 
             const itemId = parseInt(data.dbLetter);
-            const quality = data.quality !== null ? data.quality : 0;
             const price = data.unitPrice;
             const mpValue = card.__mpValue;
 
             const rules = getParsedRules();
 
             // 1. 优先匹配单独规则
-            const indivKey = `${itemId}_${quality}`;
-            if (rules.individual.has(indivKey)) {
-                const rule = rules.individual.get(indivKey);
+            const individualRule = getIndividualContractRule(data, rules);
+            if (individualRule) {
+                const rule = individualRule;
                 if (rule.type === 'absolute') {
                     return price > rule.value;
                 } else if (rule.type === 'percent') {
@@ -2308,11 +2359,11 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
             `;
 
             wrapper.innerHTML = `
-                <div style="padding: 12px 20px; background: #9c27b0; color: white; display: flex; justify-content: space-between; align-items: center; user-select: none; font-weight: bold; font-size: 15px;">
+                <div style="padding: 12px 20px; background: #9c27b0; color: white; display: flex; flex-shrink: 0; justify-content: space-between; align-items: center; user-select: none; font-weight: bold; font-size: 15px;">
                     <span>合同二次确认设置</span>
                     <span id="sc-contract-price-close" style="cursor: pointer; font-size: 20px; font-weight: normal; line-height: 1;">&times;</span>
                 </div>
-                <div style="padding: 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 15px;">
+                <div style="padding: 20px; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 15px;">
                     <div>
                         <label style="display: block; font-weight: bold; font-size: 13px; margin-bottom: 6px; color: var(--sc-fg2);">全局高价判定规则</label>
                         <input id="sc-contract-global-val" type="text" placeholder="例如：-1.8% 或 -0.5 (不填则禁用全局)" style="width: 100%; padding: 8px 12px; border: 1px solid var(--sc-border); border-radius: 6px; background: var(--sc-input-bg); color: var(--sc-input-fg); font-size: 13px; box-sizing: border-box; outline: none; transition: border-color 0.2s;" />
@@ -2321,6 +2372,10 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
                             * <b>-?</b>：合同价格高于 <b>MP - ?</b> 时需要二级确认。
                         </span>
                     </div>
+                    <label style="display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 1.45; color: var(--sc-fg2);">
+                        <input id="sc-contract-skip-mp-fixed-price" type="checkbox" style="margin: 2px 0 0; flex: 0 0 auto;">
+                        <span>命中单独绝对价格规则时跳过 MP 请求和显示<br><span style="font-size: 11px; color: var(--sc-fg3);">仅按物品和品质匹配；零售时利润仍照常计算。默认关闭。</span></span>
+                    </label>
                     <hr style="border: 0; border-top: 1px solid var(--sc-border2); margin: 5px 0;">
                     <div style="display: flex; flex-direction: column; flex-grow: 1;">
                         <label style="display: block; font-weight: bold; font-size: 13px; margin-bottom: 6px; color: var(--sc-fg2);">单独物品判定规则</label>
@@ -2344,10 +2399,10 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
                             </div>
                         </details>
                     </div>
-                    <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 10px; border-top: 1px solid var(--sc-border2); padding-top: 15px;">
-                        <button id="sc-contract-price-cancel" style="padding: 8px 16px; background: #607D8B; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 13px; transition: background-color 0.2s;">取消</button>
-                        <button id="sc-contract-price-save" style="padding: 8px 16px; background: #4CAF50; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 13px; transition: background-color 0.2s;">保存</button>
-                    </div>
+                </div>
+                <div style="display: flex; flex-shrink: 0; justify-content: flex-end; gap: 10px; border-top: 1px solid var(--sc-border2); padding: 15px 20px; background: var(--sc-bg);">
+                    <button id="sc-contract-price-cancel" style="padding: 8px 16px; background: #607D8B; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 13px; transition: background-color 0.2s;">取消</button>
+                    <button id="sc-contract-price-save" style="padding: 8px 16px; background: #4CAF50; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 13px; transition: background-color 0.2s;">保存</button>
                 </div>
             `;
 
@@ -2411,6 +2466,7 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
             // 初始化规则列表
             const settings = JSON.parse(localStorage.getItem('SC_Contract_HighPrice_Settings') || '{"global":"-0","individual":""}');
             document.getElementById('sc-contract-global-val').value = settings.global || '';
+            document.getElementById('sc-contract-skip-mp-fixed-price').checked = settings.skipMpForFixedPrice === true;
 
             const lines = (settings.individual || '').split('\n');
             let hasRows = false;
@@ -2505,13 +2561,27 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
             const cancelBtn = document.getElementById('sc-contract-price-cancel');
             const saveBtn = document.getElementById('sc-contract-price-save');
 
+            const getFormState = () => JSON.stringify({
+                global: document.getElementById('sc-contract-global-val').value.trim(),
+                skipMpForFixedPrice: document.getElementById('sc-contract-skip-mp-fixed-price').checked,
+                individual: Array.from(rulesListContainer.querySelectorAll('.sc-contract-rule-row'))
+                    .map(row => Array.from(row.querySelectorAll('input'), input => input.value.trim()))
+                    .filter(values => values.some(value => value !== ''))
+            });
+            const initialFormState = getFormState();
+
             const closeModal = () => {
                 themeObserver.disconnect();
                 modal.remove();
             };
 
-            closeBtn.onclick = closeModal;
-            cancelBtn.onclick = closeModal;
+            const requestCloseModal = () => {
+                if (getFormState() !== initialFormState && !confirm('设置尚未保存，确定放弃修改并关闭吗？')) return;
+                closeModal();
+            };
+
+            closeBtn.onclick = requestCloseModal;
+            cancelBtn.onclick = requestCloseModal;
 
             saveBtn.onclick = (e) => {
                 e.preventDefault();
@@ -2587,7 +2657,8 @@ const { SCXXCS, PROFIT_PER_BUILDING_LEVEL, RETAIL_ADJUSTMENT } = state;
                 // 保存
                 localStorage.setItem('SC_Contract_HighPrice_Settings', JSON.stringify({
                     global: globalInput,
-                    individual: indivRules.join('\n')
+                    individual: indivRules.join('\n'),
+                    skipMpForFixedPrice: document.getElementById('sc-contract-skip-mp-fixed-price').checked
                 }));
 
                 showToast("保存成功", "success");
