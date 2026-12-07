@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         自动计算最大时利润
 // @namespace    https://github.com/gangbaRuby
-// @version      1.35.1
+// @version      1.36.0
 // @license      AGPL-3.0
 // @description  在商店计算自动计算最大时利润，在合同、交易所展示最大时利润
 // @author       Rabbit House
@@ -16,6 +16,135 @@
 // ==/UserScript==
 
 (() => {
+  // src/constants/buildingMap.js
+  var BUILDING_NAME_PREFIX = "be-bl-";
+  var BUILDING_NAMES = Object.freeze({
+    "be-bl-1": "\u6C7D\u8F66\u7814\u53D1\u6240",
+    "be-bl-2": "\u755C\u7267\u5B9E\u9A8C\u5BA4",
+    "be-bl-3": "\u5316\u5B66\u5B9E\u9A8C\u5BA4",
+    "be-bl-4": "\u4E94\u91D1\u5546\u5E97",
+    "be-bl-5": "\u5C60\u5BB0\u573A",
+    "be-bl-6": "\u65F6\u88C5\u8BBE\u8BA1\u4E2D\u5FC3",
+    "be-bl-7": "\u603B\u627F\u5305\u5546",
+    "be-bl-8": "\u7269\u7406\u5B66\u5B9E\u9A8C\u5BA4",
+    "be-bl-9": "\u78E8\u574A",
+    "be-bl-10": "\u70D8\u7119\u5382",
+    "be-bl-11": "\u98DF\u54C1\u52A0\u5DE5\u5382",
+    "be-bl-12": "\u53D1\u5C04\u53F0",
+    "be-bl-13": "\u4E2D\u592E\u53A8\u623F",
+    "be-bl-14": "\u94F6\u884C",
+    "be-bl-15": "\u6DF7\u51DD\u571F\u5382",
+    "be-bl-16": "\u4F5C\u7269\u7814\u7A76\u4E2D\u5FC3",
+    "be-bl-17": "\u53A8\u623F",
+    "be-bl-18": "\u9910\u9986",
+    "be-bl-19": "\u8F6F\u4EF6\u7814\u53D1\u9662",
+    "be-bl-20": "\u5EFA\u6750\u5382",
+    "be-bl-21": "\u6C7D\u8F66\u5382",
+    "be-bl-22": "\u8F66\u884C",
+    "be-bl-23": "\u795E\u5E99",
+    "be-bl-24": "\u516C\u56ED",
+    "be-bl-25": "\u4EBA\u5DE5\u6E56",
+    "be-bl-26": "\u996E\u6599\u5DE5\u5382",
+    "be-bl-27": "\u822A\u7A7A\u822A\u5929\u5382",
+    "be-bl-28": "\u822A\u7A7A\u7535\u5B50\u5668\u4EF6\u5382",
+    "be-bl-29": "\u5782\u76F4\u6574\u5408\u8BBE\u65BD",
+    "be-bl-30": "\u673A\u5E93",
+    "be-bl-31": "\u52A0\u6CB9\u7AD9",
+    "be-bl-32": "\u9500\u552E\u529E\u516C\u5BA4",
+    "be-bl-33": "\u7535\u5B50\u4EA7\u54C1\u5546\u5E97",
+    "be-bl-34": "\u63A8\u8FDB\u5668\u5DE5\u5382",
+    "be-bl-35": "\u53D1\u7535\u5382",
+    "be-bl-36": "\u7267\u573A",
+    "be-bl-37": "\u751F\u9C9C\u5546\u5E97",
+    "be-bl-38": "\u65F6\u88C5\u5546\u5E97",
+    "be-bl-39": "\u7535\u5B50\u4EA7\u54C1\u5382",
+    "be-bl-40": "\u77FF\u4E95",
+    "be-bl-41": "\u65F6\u88C5\u5382",
+    "be-bl-42": "\u6CB9\u4E95",
+    "be-bl-43": "\u519C\u573A",
+    "be-bl-44": "\u91C7\u77F3\u573A",
+    "be-bl-45": "\u70BC\u6CB9\u5382",
+    "be-bl-46": "\u8D27\u8FD0\u7AD9",
+    "be-bl-47": "\u6C34\u5E93",
+    "be-bl-48": "\u6750\u6599\u52A0\u5DE5\u5382",
+    "be-bl-49": "\u4E07\u5723\u8282\u96C6\u5E02",
+    "be-bl-50": "Xmas\u5E02\u573A",
+    "be-bl-51": "\u68EE\u6797\u82D7\u5703",
+    "be-bl-52": "\u5B66\u9662",
+    "be-bl-53": "\u6C99\u6EE9\u96C6\u5E02",
+    "be-bl-54": "\u6625\u5B63\u96C6\u5E02"
+  });
+  var LEGACY_BUILDING_IDS = Object.freeze({
+    "0": 30,
+    "1": 21,
+    "2": 22,
+    "3": 23,
+    "4": 24,
+    "5": 25,
+    "6": 26,
+    "7": 27,
+    "8": 28,
+    "9": 29,
+    "a": 1,
+    "b": 2,
+    "c": 3,
+    "d": 4,
+    "e": 5,
+    "f": 6,
+    "g": 7,
+    "h": 8,
+    "i": 9,
+    "j": 10,
+    "k": 11,
+    "l": 12,
+    "m": 13,
+    "n": 14,
+    "o": 15,
+    "p": 16,
+    "q": 17,
+    "r": 18,
+    "s": 19,
+    "x": 20,
+    "A": 31,
+    "B": 32,
+    "C": 33,
+    "D": 34,
+    "E": 35,
+    "F": 36,
+    "G": 37,
+    "H": 38,
+    "L": 39,
+    "M": 40,
+    "T": 41,
+    "O": 42,
+    "P": 43,
+    "Q": 44,
+    "R": 45,
+    "S": 46,
+    "W": 47,
+    "Y": 48,
+    "t": 49,
+    "u": 50,
+    "v": 51,
+    "y": 52,
+    "z": 53,
+    "I": 54
+  });
+  function normalizeBuildingKind(kind) {
+    if (typeof kind === "string" && Object.prototype.hasOwnProperty.call(LEGACY_BUILDING_IDS, kind)) {
+      return LEGACY_BUILDING_IDS[kind];
+    }
+    if (typeof kind !== "number" && (typeof kind !== "string" || !/^[0-9]+$/.test(kind))) return null;
+    const id = Number(kind);
+    return Number.isInteger(id) && Object.prototype.hasOwnProperty.call(BUILDING_NAMES, BUILDING_NAME_PREFIX + id) ? id : null;
+  }
+  function getBuildingName(code, fallback = "") {
+    if (code === void 0 || code === null) return fallback;
+    const rawCode = String(code);
+    const key = rawCode.startsWith(BUILDING_NAME_PREFIX) ? rawCode : BUILDING_NAME_PREFIX + rawCode;
+    return Object.prototype.hasOwnProperty.call(BUILDING_NAMES, key) ? BUILDING_NAMES[key] : fallback;
+  }
+
   // src/core/storage.js
   function getRealmIdFromLink() {
     let method1Result = null;
@@ -554,13 +683,13 @@
       }
     }
     function processBuildings(buildings) {
-      const academyResult = buildings.filter((t) => t.kind === "y" && !t.purchasedRecently).reduce((acc, r) => {
+      const academyResult = buildings.filter((t) => normalizeBuildingKind(t.kind) === 52 && !t.purchasedRecently).reduce((acc, r) => {
         const busy = r.busy;
         acc.active += !busy && !r.position?.startsWith(uc) ? r.size : 0;
         acc.slots += busy?.expanding ? r.size - 1 : r.size;
         return acc;
       }, { active: 0, slots: 0 });
-      const bankResult = buildings.filter((t) => t.kind === "n" && !t.purchasedRecently).reduce((acc, r) => {
+      const bankResult = buildings.filter((t) => normalizeBuildingKind(t.kind) === 14 && !t.purchasedRecently).reduce((acc, r) => {
         const busy = r.busy;
         acc.active += !busy && !r.position?.startsWith(uc) ? r.size : 0;
         acc.slots += busy?.expanding ? r.size - 1 : r.size;
@@ -2479,7 +2608,7 @@
 
   // src/features/landscapeIdleBuildingHighlight.js
   var LandscapeIdleBuildingHighlight2 = /* @__PURE__ */ (function() {
-    const EXCLUDED_KINDS = ["n", "y", "3", "4", "5"];
+    const EXCLUDED_KINDS = [14, 52, 23, 24, 25];
     function getBuildingsData() {
       const realmId = typeof getRealmIdFromLink === "function" ? getRealmIdFromLink() : null;
       if (realmId === null) return null;
@@ -2495,8 +2624,10 @@
     function processBuildings() {
       if (!/\/landscape\/?$/.test(location.href)) return;
       if (typeof window.isPageModuleEnabled === "function" && !window.isPageModuleEnabled("landscapeHighlight")) {
+        clearHighlights();
         return;
       }
+      clearHighlights();
       const excludedKinds = EXCLUDED_KINDS;
       const buildingsData = getBuildingsData();
       const links = document.querySelectorAll('a[href*="/b/"]');
@@ -2507,9 +2638,9 @@
       links.forEach((link, index) => {
         let buildingKind = null;
         let kindSource = "";
-        const classMatch = link.className.match(/test-building-([A-Za-z0-9])/);
+        const classMatch = link.className.match(/(?:^|\s)test-building-([0-9]+)(?=\s|$)/);
         if (classMatch) {
-          buildingKind = classMatch[1];
+          buildingKind = Number(classMatch[1]);
           kindSource = "class";
         } else {
           const hrefMatch = link.href.match(/\/b\/(\d+)\/?/);
@@ -2517,7 +2648,7 @@
             const buildingId = parseInt(hrefMatch[1], 10);
             const bData = buildingsData.find((b) => b.id === buildingId);
             if (bData) {
-              buildingKind = bData.kind;
+              buildingKind = normalizeBuildingKind(bData.kind);
               kindSource = "data";
             }
           }
@@ -2732,7 +2863,7 @@
     }
     function findRestaurant(buildings, buildingId) {
       if (!Array.isArray(buildings)) return null;
-      return buildings.find((b) => b && b.kind === "r" && String(b.id) === String(buildingId)) || null;
+      return buildings.find((b) => b && normalizeBuildingKind(b.kind) === 18 && String(b.id) === String(buildingId)) || null;
     }
     function findMenuContainer() {
       const labels = document.querySelectorAll("label");
@@ -3316,7 +3447,7 @@
         removeBlock();
         return;
       }
-      const allRestaurants = Array.isArray(buildings) ? buildings.filter((b) => b && b.kind === "r") : [];
+      const allRestaurants = Array.isArray(buildings) ? buildings.filter((b) => b && normalizeBuildingKind(b.kind) === 18) : [];
       if (allRestaurants.length > 0) {
         const pruneSettings = loadSettings();
         const liveIds = new Set(allRestaurants.map((r) => String(r.id)));
@@ -4121,7 +4252,7 @@ ${lines.join("\n")}`, `\u5DF2\u590D\u5236${missingOnly ? "\u7F3A\u8D27" : "\u8D2
       throw new Error("\u5EFA\u7B51\u6570\u636E\u6240\u5C5E\u516C\u53F8\u5C1A\u672A\u540C\u6B65\uFF0C\u8BF7\u5148\u8FDB\u5165\u5730\u56FE\u5E76\u5237\u65B0\uFF0C\u518D\u8FD4\u56DE\u5927\u697C\u91CD\u8BD5\u3002");
     }
     const currentId = Number(route.match(/\/b\/(\d+)/)?.[1]);
-    const offices = buildings.filter((building) => building?.kind === "B" && (all || building.id === currentId));
+    const offices = buildings.filter((building) => normalizeBuildingKind(building?.kind) === 32 && (all || building.id === currentId));
     if (!offices.some((building) => building.id === currentId)) {
       throw new Error("\u5EFA\u7B51\u6570\u636E\u4E2D\u6CA1\u6709\u5F53\u524D\u9500\u552E\u529E\u516C\u5BA4\uFF0C\u8BF7\u5148\u8FDB\u5165\u5730\u56FE\u5E76\u5237\u65B0\uFF0C\u518D\u8FD4\u56DE\u5927\u697C\u91CD\u8BD5\u3002");
     }
@@ -6659,11 +6790,11 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
   var state2 = {
     hasNewVersion: void 0,
     latestVersion: void 0,
-    localVersion: typeof GM_info !== "undefined" ? GM_info.script.version : "1.35.1",
+    localVersion: typeof GM_info !== "undefined" ? GM_info.script.version : "1.36.0",
     SCXXCS: 0,
     PROFIT_PER_BUILDING_LEVEL: 370,
     RETAIL_ADJUSTMENT: {
-      B: 2.28
+      32: 2.28
     }
   };
 
@@ -8580,7 +8711,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
         let totalLevel = 0;
         let count = 0;
         for (const building of buildings) {
-          if (String(building?.kind) !== String(buildingKind)) continue;
+          if (normalizeBuildingKind(building?.kind) !== Number(buildingKind)) continue;
           const level = Number(building?.size);
           if (!Number.isFinite(level) || level <= 0) continue;
           totalLevel += level;
@@ -8660,7 +8791,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
             const o = (n + e) / ((t - a) * (t - a));
             return e - (r - t) * (r - t) * o;
         };
-        const qpt = (e, t, r, n, a = 1) => (a * ((n - t) * 3600) - r) / (e + r);
+        const qpt = (e, t, r, n, a = 1) => a * ((n - t) * 3600) / (e + r);
         const Bpt = (e, t, r, n, a, o) => {
             const g = RETAIL_ADJUSTMENT[e] ?? 1;
             const s = Math.min(Math.max(2 - n, 0), 2),
@@ -9809,7 +9940,41 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
   };
 
   // src/features/constantsData.js
-  var CONSTANTS_SCHEMA_VERSION = "split-bundle-v1";
+  var CONSTANTS_SCHEMA_VERSION = "split-bundle-buildings-v2";
+  function normalizeConstantsBuildingIds(constants) {
+    if (!constants || typeof constants !== "object") throw new Error("\u57FA\u7840\u6570\u636E\u65E0\u6CD5\u8BFB\u53D6");
+    const remap = (table) => {
+      if (!table || typeof table !== "object" || Array.isArray(table)) throw new Error("\u5EFA\u7B51\u6570\u636E\u7F3A\u5931");
+      const legacy = Object.keys(table).some((key) => !/^[0-9]+$/.test(key));
+      return Object.fromEntries(Object.entries(table).map(([key, value]) => {
+        const id = legacy ? normalizeBuildingKind(key) : normalizeBuildingKind(Number(key));
+        if (id === null) throw new Error("\u5EFA\u7B51\u7C7B\u578B\u65E0\u6CD5\u8BC6\u522B");
+        return [id, value];
+      }));
+    };
+    const sales = remap(constants.data?.SALES);
+    delete sales[18];
+    delete sales[32];
+    const salaries = remap(constants.buildingsSalaryModifier);
+    if (Object.keys(salaries).length !== 54 || !Object.values(salaries).every((value) => Number.isFinite(value) && value >= 0) || Object.keys(sales).length !== 10 || !Object.values(sales).every(Array.isArray)) {
+      throw new Error("\u5EFA\u7B51\u57FA\u7840\u6570\u636E\u4E0D\u5B8C\u6574\uFF0C\u8BF7\u91CD\u65B0\u66F4\u65B0\u57FA\u7840\u6570\u636E");
+    }
+    const resources = constants.constantsResources;
+    if (!resources || typeof resources !== "object") throw new Error("\u7269\u54C1\u57FA\u7840\u6570\u636E\u7F3A\u5931");
+    const normalizedResources = Object.fromEntries(Object.entries(resources).map(([key, resource]) => {
+      if (!resource || resource.producedAt == null) return [key, resource];
+      const producedAt = normalizeBuildingKind(resource.producedAt);
+      if (producedAt === null) throw new Error("\u7269\u54C1\u751F\u4EA7\u5EFA\u7B51\u65E0\u6CD5\u8BC6\u522B");
+      return [key, { ...resource, producedAt }];
+    }));
+    return {
+      ...constants,
+      sourceSchema: CONSTANTS_SCHEMA_VERSION,
+      data: { ...constants.data, SALES: sales },
+      buildingsSalaryModifier: salaries,
+      constantsResources: normalizedResources
+    };
+  }
   var constantsData = /* @__PURE__ */ (() => {
     let _processedData = null;
     const init = async () => {
@@ -9817,55 +9982,21 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       try {
         function extractSalaryModifiers(str2) {
           const result = {};
-          const varAssignRegex = /(\w+)\s*=\s*{/g;
+          const dbLetterRegex = /dbLetter\s*:\s*(?:"([A-Za-z0-9])"|([0-9]+))\s*,/g;
           let match2;
-          while ((match2 = varAssignRegex.exec(str2)) !== null) {
-            const startIndex2 = varAssignRegex.lastIndex - 1;
-            let braceCount2 = 1;
-            let currentIndex = startIndex2 + 1;
-            while (braceCount2 > 0 && currentIndex < str2.length) {
-              if (str2[currentIndex] === "{") braceCount2++;
-              else if (str2[currentIndex] === "}") braceCount2--;
-              currentIndex++;
-            }
-            if (braceCount2 === 0) {
-              const objText = str2.slice(startIndex2, currentIndex);
-              const dbLetterMatch2 = objText.match(/dbLetter\s*:\s*"(\w+)"/);
-              const salaryMatch = objText.match(/salaryModifier\s*:\s*([.\d]+)/);
-              if (dbLetterMatch2 && salaryMatch) {
-                const dbLetter = dbLetterMatch2[1];
-                const salary = parseFloat(salaryMatch[1]);
-                result[dbLetter] = salary;
-              }
-            }
-          }
-          const objectEntryRegex = /\d+\s*:\s*{[\s\S]*?}/g;
-          const entries = str2.match(objectEntryRegex) || [];
-          for (const entry of entries) {
-            const dbLetterMatch2 = entry.match(/dbLetter\s*:\s*"(\w+)"/);
-            const salaryMatch = entry.match(/salaryModifier\s*:\s*([.\d]+)/);
-            if (dbLetterMatch2 && salaryMatch) {
-              const dbLetter = dbLetterMatch2[1];
-              const salary = parseFloat(salaryMatch[1]);
-              result[dbLetter] = salary;
-            }
-          }
-          const dbLetterRegex = /dbLetter\s*:\s*"(\w+)"/g;
-          let dbLetterMatch;
-          while ((dbLetterMatch = dbLetterRegex.exec(str2)) !== null) {
-            const openBrace = str2.lastIndexOf("{", dbLetterMatch.index);
-            if (openBrace === -1) continue;
+          while ((match2 = dbLetterRegex.exec(str2)) !== null) {
+            const id = normalizeBuildingKind(match2[1] ?? Number(match2[2]));
+            if (id === null) continue;
+            const start = str2.lastIndexOf("{", match2.index);
+            if (start < 0) continue;
             let depth = 0;
-            for (let i = openBrace; i < str2.length; i++) {
-              const ch = str2[i];
-              if (ch === "{") depth++;
-              else if (ch === "}") depth--;
-              if (depth === 0) {
-                const objText = str2.slice(openBrace, i + 1);
-                const salaryMatch = objText.match(/salaryModifier\s*:\s*([.\d]+)/);
-                if (salaryMatch) result[dbLetterMatch[1]] = parseFloat(salaryMatch[1]);
-                break;
-              }
+            for (let index = start; index < str2.length; index++) {
+              if (str2[index] === "{") depth++;
+              else if (str2[index] === "}") depth--;
+              if (depth !== 0) continue;
+              const salary = str2.slice(start, index + 1).match(/salaryModifier\s*:\s*([.0-9]+)/);
+              if (salary) result[id] = Number(salary[1]);
+              break;
             }
           }
           return result;
@@ -9915,10 +10046,6 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
           if (keyMatch) {
             const varName = keyMatch[1];
             data[key] = extractValue(varName);
-            if (key === "SALES" && data[key]) {
-              delete data[key]["B"];
-              delete data[key]["r"];
-            }
           } else {
             console.warn(`${key} \u672A\u627E\u5230`);
           }
@@ -9967,14 +10094,14 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
           return null;
         };
         const constantsResources = JSON.parse(JSON.stringify(extractMntFromRaw(rawContent)));
-        return {
+        return normalizeConstantsBuildingIds({
           sourceSchema: CONSTANTS_SCHEMA_VERSION,
           data,
           buildingsSalaryModifier,
           retailInfo,
           constantsResources,
           timestamp: (/* @__PURE__ */ new Date()).toISOString()
-        };
+        });
       } catch (error) {
         console.error("\u521D\u59CB\u5316\u5931\u8D25:", error);
         throw error;
@@ -10056,7 +10183,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
                 const o = (n + e) / ((t - a) * (t - a));
                 return e - (r - t) * (r - t) * o;
             };
-            const qpt = (e, t, r, n, a = 1) => (a * ((n - t) * 3600) - r) / (e + r);
+            const qpt = (e, t, r, n, a = 1) => a * ((n - t) * 3600) / (e + r);
             const Bpt = (e, t, r, n, a, o) => {
                 const g = RETAIL_ADJUSTMENT[e] ?? 1;
                 const s = Math.min(Math.max(2 - n, 0), 2),
@@ -10163,7 +10290,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
                 const o = (n + e) / ((t - a) * (t - a));
                 return e - (r - t) * (r - t) * o;
             };
-            const qpt = (e, t, r, n, a = 1) => (a * ((n - t) * 3600) - r) / (e + r);
+            const qpt = (e, t, r, n, a = 1) => a * ((n - t) * 3600) / (e + r);
             const Bpt = (e, t, r, n, a, o) => {
                 const g = RETAIL_ADJUSTMENT[e] ?? 1;
                 const s = Math.min(Math.max(2 - n, 0), 2),
@@ -10455,6 +10582,8 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
     }
     async function processAllCards(cards, forceReset = false) {
       if (!cards || cards.length === 0) return;
+      const highPriceRules = getParsedRules();
+      const fixedPriceCards = /* @__PURE__ */ new Set();
       const realmId = getRealmIdFromLink2();
       const constantsKey = "SimcompaniesConstantsData";
       const regionKey = `SimcompaniesRetailCalculation_${realmId}`;
@@ -10529,9 +10658,28 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
           delete card.__mpValue;
           delete card.__isRetail;
           delete card.__contractUnitPrice;
+          delete card.__skipMpForFixedPrice;
         }
         card.__contractSignature = currentSignature;
         const resourceId = parseInt(data2.dbLetter);
+        const individualRule = getIndividualContractRule(data2, highPriceRules);
+        const skipMp = highPriceRules.skipMpForFixedPrice && individualRule?.type === "absolute";
+        if (skipMp) {
+          fixedPriceCards.add(card);
+          card.__resourceId = data2.dbLetter;
+          card.__contractUnitPrice = Number(data2.unitPrice);
+          card.__skipMpForFixedPrice = true;
+          delete card.__mpPercent;
+          delete card.__mpValue;
+          delete card.__mpBestQuality;
+          delete card.__mpNotes;
+          card.__mpPending = false;
+          delete card.__marketMaxProfit;
+          delete card.__marketMaxPrice;
+          delete card.__marketMaxQuality;
+        } else {
+          delete card.__skipMpForFixedPrice;
+        }
         card.setAttribute("data-found", "true");
         card.removeAttribute("data-retry");
         if (EXCLUDED_IDS2.includes(resourceId)) {
@@ -10539,9 +10687,17 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
           continue;
         }
         const isRetail = Object.values(SCD.data.SALES).some((arr) => arr.includes(resourceId));
-        if (isRetail) card.__mpPending = true;
-        cardInfos.push({ card, data: data2, isRetail });
+        card.__isRetail = isRetail;
+        if (isRetail && !skipMp) card.__mpPending = true;
+        cardInfos.push({ card, data: data2, isRetail, skipMp });
         uniqueResourceIds.add(data2.dbLetter);
+      }
+      if (fixedPriceCards.size > 0) {
+        mpFetchSequence++;
+        pendingMarketCards.clear();
+        for (const card of fixedPriceCards) {
+          checkAndApplyDoubleConfirm(card);
+        }
       }
       if (cardInfos.length === 0) return;
       const retailOrders = [];
@@ -10569,16 +10725,17 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
           RETAIL_ADJUSTMENT: RETAIL_ADJUSTMENT2
         });
       }
-      for (const { card, isRetail } of cardInfos) {
-        if (!isRetail) {
+      for (const { card, isRetail, skipMp } of cardInfos) {
+        if (!isRetail && !skipMp) {
           card.__mpPending = true;
           injectMpPlaceholder(card);
         }
       }
-      fetchMpDataAndUpdate(cardInfos, realmId, SCD, SRC);
+      fetchMpDataAndUpdate(cardInfos.filter((info) => !info.skipMp), realmId, SCD, SRC);
     }
     async function fetchMpDataAndUpdate(cardInfos, realmId, SCD, SRC) {
       const sequence = ++mpFetchSequence;
+      pendingMarketCards.clear();
       const cardInfosByResource = /* @__PURE__ */ new Map();
       for (const cardInfo of cardInfos) {
         const rid = cardInfo.data.dbLetter;
@@ -10592,7 +10749,6 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       }
       const displaySettings = getContractDisplaySettings();
       const marketMaxProfitEnabled = displaySettings.marketMaxProfit || displaySettings.exchangeLink;
-      pendingMarketCards.clear();
       let customBonuses = null;
       if (marketMaxProfitEnabled) {
         const pageActionsConfig = JSON.parse(localStorage.getItem("SC_PageActions_Settings") || "{}");
@@ -10635,7 +10791,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
             delete card.__mpNotes;
           }
           card.__mpPending = false;
-          if (marketMaxProfitEnabled && isRetail && marketResult.data && marketResult.data.length > 0) {
+          if (!card.__skipMpForFixedPrice && marketMaxProfitEnabled && isRetail && marketResult.data && marketResult.data.length > 0) {
             const cid = marketCardIdCounter++;
             pendingMarketCards.set(cid, {
               card,
@@ -10853,7 +11009,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       localStorage.setItem("SC_PageActions_Settings", JSON.stringify(config));
     }
     function shouldShowExchangeLink(card) {
-      if (!getContractDisplaySettings().exchangeLink || card.__resourceId == null) return false;
+      if (card.__skipMpForFixedPrice || !getContractDisplaySettings().exchangeLink || card.__resourceId == null) return false;
       if (card.__isRetail === true) {
         const marketMaxProfit = Number(card.__marketMaxProfit);
         const contractProfit = Number(card.__contractProfit);
@@ -11204,6 +11360,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
         delete card.__mpValue;
         delete card.__mpBestQuality;
         delete card.__mpPending;
+        delete card.__skipMpForFixedPrice;
         delete card.__isRetail;
         delete card.__contractUnitPrice;
         delete card.__marketMaxProfit;
@@ -11335,7 +11492,9 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       const dPh = DM();
       let mpHtml = "";
       const displaySettings = getContractDisplaySettings();
-      if (card.__mpPending) {
+      if (card.__skipMpForFixedPrice) {
+        mpHtml = "";
+      } else if (card.__mpPending) {
         mpHtml = `<span class="sc-mp-part" style="color:${dPh ? "#aaa" : "#888"};white-space:nowrap;"> | MP\u8BA1\u7B97\u4E2D...</span>`;
       } else {
         let mpPartHtml = "";
@@ -11352,7 +11511,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
           mpPartHtml += `</span>`;
         }
         let mmpPartHtml = "";
-        if (displaySettings.marketMaxProfit && card.__marketMaxProfit != null && isFinite(card.__marketMaxProfit)) {
+        if (!card.__skipMpForFixedPrice && displaySettings.marketMaxProfit && card.__marketMaxProfit != null && isFinite(card.__marketMaxProfit)) {
           const mmp = card.__marketMaxProfit;
           const mmpColor = mmp < 0 ? "color:#ff1744;" : "color:#4caf50;";
           let mmpNote = "";
@@ -11376,6 +11535,10 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       ensureHighPriceWarning(card, profitDisplay);
     }
     function updateCardMpDisplay(card, mpPercent, mpValue, mpNotes) {
+      if (card.__skipMpForFixedPrice) {
+        checkAndApplyDoubleConfirm(card);
+        return;
+      }
       const displayEl = card.__profitDisplayEl;
       if (!displayEl) {
         injectHourlyProfitLegacy(card, null, mpPercent, mpValue, mpNotes);
@@ -11405,7 +11568,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
         }
       }
       let mmpPartHtml = "";
-      if (displaySettings.marketMaxProfit && card.__marketMaxProfit != null && isFinite(card.__marketMaxProfit)) {
+      if (!card.__skipMpForFixedPrice && displaySettings.marketMaxProfit && card.__marketMaxProfit != null && isFinite(card.__marketMaxProfit)) {
         const mmp = card.__marketMaxProfit;
         const mmpColor = mmp < 0 ? "color:#ff1744;" : "color:#4caf50;";
         let mmpNote = "";
@@ -11432,6 +11595,11 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       checkAndApplyDoubleConfirm(card);
     }
     function injectHourlyProfitLegacy(card, profitValue, mpPercent, mpValue, mpNotes) {
+      if (card.__skipMpForFixedPrice) {
+        mpPercent = null;
+        mpValue = null;
+        mpNotes = null;
+      }
       const infoDiv = Array.from(card.querySelectorAll("div")).find((div) => div.textContent?.includes("@") && div.querySelector("b"));
       const priceBox = infoDiv?.querySelector("b");
       if (!priceBox) return;
@@ -11468,7 +11636,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
         if (displayText) displayText += " |";
         displayText += `<span style="color:${dMpNote ? "#aaa" : "#777"};">${mpNotes}</span>`;
       }
-      if (displaySettings.marketMaxProfit && card.__marketMaxProfit != null && isFinite(card.__marketMaxProfit)) {
+      if (!card.__skipMpForFixedPrice && displaySettings.marketMaxProfit && card.__marketMaxProfit != null && isFinite(card.__marketMaxProfit)) {
         if (displayText) displayText += " |";
         const mmp = card.__marketMaxProfit;
         const mmpColor = mmp < 0 ? "color:#ff1744;" : "color:#4caf50;";
@@ -11631,7 +11799,8 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       const settings = JSON.parse(localStorage.getItem("SC_Contract_HighPrice_Settings") || '{"global":"-0","individual":""}');
       const parsed = {
         global: null,
-        individual: /* @__PURE__ */ new Map()
+        individual: /* @__PURE__ */ new Map(),
+        skipMpForFixedPrice: settings.skipMpForFixedPrice === true
       };
       if (settings.global) {
         const gVal = settings.global.trim();
@@ -11680,17 +11849,22 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       }
       return parsed;
     }
+    function getIndividualContractRule(data2, rules) {
+      if (!data2 || !data2.dbLetter) return null;
+      const itemId = parseInt(data2.dbLetter);
+      const quality = data2.quality !== null && data2.quality !== void 0 ? data2.quality : 0;
+      return rules.individual.get(String(itemId) + "_" + String(quality)) || null;
+    }
     function isContractHighPrice(card) {
       const data2 = parseContractCard(card);
       if (!data2 || !data2.dbLetter) return false;
       const itemId = parseInt(data2.dbLetter);
-      const quality = data2.quality !== null ? data2.quality : 0;
       const price = data2.unitPrice;
       const mpValue = card.__mpValue;
       const rules = getParsedRules();
-      const indivKey = `${itemId}_${quality}`;
-      if (rules.individual.has(indivKey)) {
-        const rule = rules.individual.get(indivKey);
+      const individualRule = getIndividualContractRule(data2, rules);
+      if (individualRule) {
+        const rule = individualRule;
         if (rule.type === "absolute") {
           return price > rule.value;
         } else if (rule.type === "percent") {
@@ -11930,11 +12104,11 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
                 color: var(--sc-fg); font-family: sans-serif; display: flex; flex-direction: column; overflow: hidden;
             `;
       wrapper.innerHTML = `
-                <div style="padding: 12px 20px; background: #9c27b0; color: white; display: flex; justify-content: space-between; align-items: center; user-select: none; font-weight: bold; font-size: 15px;">
+                <div style="padding: 12px 20px; background: #9c27b0; color: white; display: flex; flex-shrink: 0; justify-content: space-between; align-items: center; user-select: none; font-weight: bold; font-size: 15px;">
                     <span>\u5408\u540C\u4E8C\u6B21\u786E\u8BA4\u8BBE\u7F6E</span>
                     <span id="sc-contract-price-close" style="cursor: pointer; font-size: 20px; font-weight: normal; line-height: 1;">&times;</span>
                 </div>
-                <div style="padding: 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 15px;">
+                <div style="padding: 20px; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 15px;">
                     <div>
                         <label style="display: block; font-weight: bold; font-size: 13px; margin-bottom: 6px; color: var(--sc-fg2);">\u5168\u5C40\u9AD8\u4EF7\u5224\u5B9A\u89C4\u5219</label>
                         <input id="sc-contract-global-val" type="text" placeholder="\u4F8B\u5982\uFF1A-1.8% \u6216 -0.5 (\u4E0D\u586B\u5219\u7981\u7528\u5168\u5C40)" style="width: 100%; padding: 8px 12px; border: 1px solid var(--sc-border); border-radius: 6px; background: var(--sc-input-bg); color: var(--sc-input-fg); font-size: 13px; box-sizing: border-box; outline: none; transition: border-color 0.2s;" />
@@ -11943,6 +12117,10 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
                             * <b>-?</b>\uFF1A\u5408\u540C\u4EF7\u683C\u9AD8\u4E8E <b>MP - ?</b> \u65F6\u9700\u8981\u4E8C\u7EA7\u786E\u8BA4\u3002
                         </span>
                     </div>
+                    <label style="display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 1.45; color: var(--sc-fg2);">
+                        <input id="sc-contract-skip-mp-fixed-price" type="checkbox" style="margin: 2px 0 0; flex: 0 0 auto;">
+                        <span>\u547D\u4E2D\u5355\u72EC\u7EDD\u5BF9\u4EF7\u683C\u89C4\u5219\u65F6\u8DF3\u8FC7 MP \u8BF7\u6C42\u548C\u663E\u793A<br><span style="font-size: 11px; color: var(--sc-fg3);">\u4EC5\u6309\u7269\u54C1\u548C\u54C1\u8D28\u5339\u914D\uFF1B\u96F6\u552E\u65F6\u5229\u6DA6\u4ECD\u7167\u5E38\u8BA1\u7B97\u3002\u9ED8\u8BA4\u5173\u95ED\u3002</span></span>
+                    </label>
                     <hr style="border: 0; border-top: 1px solid var(--sc-border2); margin: 5px 0;">
                     <div style="display: flex; flex-direction: column; flex-grow: 1;">
                         <label style="display: block; font-weight: bold; font-size: 13px; margin-bottom: 6px; color: var(--sc-fg2);">\u5355\u72EC\u7269\u54C1\u5224\u5B9A\u89C4\u5219</label>
@@ -11966,10 +12144,10 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
                             </div>
                         </details>
                     </div>
-                    <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 10px; border-top: 1px solid var(--sc-border2); padding-top: 15px;">
-                        <button id="sc-contract-price-cancel" style="padding: 8px 16px; background: #607D8B; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 13px; transition: background-color 0.2s;">\u53D6\u6D88</button>
-                        <button id="sc-contract-price-save" style="padding: 8px 16px; background: #4CAF50; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 13px; transition: background-color 0.2s;">\u4FDD\u5B58</button>
-                    </div>
+                </div>
+                <div style="display: flex; flex-shrink: 0; justify-content: flex-end; gap: 10px; border-top: 1px solid var(--sc-border2); padding: 15px 20px; background: var(--sc-bg);">
+                    <button id="sc-contract-price-cancel" style="padding: 8px 16px; background: #607D8B; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 13px; transition: background-color 0.2s;">\u53D6\u6D88</button>
+                    <button id="sc-contract-price-save" style="padding: 8px 16px; background: #4CAF50; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 13px; transition: background-color 0.2s;">\u4FDD\u5B58</button>
                 </div>
             `;
       modal.appendChild(wrapper);
@@ -12016,6 +12194,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       }
       const settings = JSON.parse(localStorage.getItem("SC_Contract_HighPrice_Settings") || '{"global":"-0","individual":""}');
       document.getElementById("sc-contract-global-val").value = settings.global || "";
+      document.getElementById("sc-contract-skip-mp-fixed-price").checked = settings.skipMpForFixedPrice === true;
       const lines = (settings.individual || "").split("\n");
       let hasRows = false;
       for (const line of lines) {
@@ -12090,12 +12269,22 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       const closeBtn = document.getElementById("sc-contract-price-close");
       const cancelBtn = document.getElementById("sc-contract-price-cancel");
       const saveBtn = document.getElementById("sc-contract-price-save");
+      const getFormState = () => JSON.stringify({
+        global: document.getElementById("sc-contract-global-val").value.trim(),
+        skipMpForFixedPrice: document.getElementById("sc-contract-skip-mp-fixed-price").checked,
+        individual: Array.from(rulesListContainer.querySelectorAll(".sc-contract-rule-row")).map((row) => Array.from(row.querySelectorAll("input"), (input) => input.value.trim())).filter((values) => values.some((value) => value !== ""))
+      });
+      const initialFormState = getFormState();
       const closeModal = () => {
         themeObserver.disconnect();
         modal.remove();
       };
-      closeBtn.onclick = closeModal;
-      cancelBtn.onclick = closeModal;
+      const requestCloseModal = () => {
+        if (getFormState() !== initialFormState && !confirm("\u8BBE\u7F6E\u5C1A\u672A\u4FDD\u5B58\uFF0C\u786E\u5B9A\u653E\u5F03\u4FEE\u6539\u5E76\u5173\u95ED\u5417\uFF1F")) return;
+        closeModal();
+      };
+      closeBtn.onclick = requestCloseModal;
+      cancelBtn.onclick = requestCloseModal;
       saveBtn.onclick = (e) => {
         e.preventDefault();
         const globalInput = document.getElementById("sc-contract-global-val").value.trim();
@@ -12151,7 +12340,8 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
         }
         localStorage.setItem("SC_Contract_HighPrice_Settings", JSON.stringify({
           global: globalInput,
-          individual: indivRules.join("\n")
+          individual: indivRules.join("\n"),
+          skipMpForFixedPrice: document.getElementById("sc-contract-skip-mp-fixed-price").checked
         }));
         showToast("\u4FDD\u5B58\u6210\u529F", "success");
         closeModal();
@@ -12216,7 +12406,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
                     const o = (n + e) / ((t - a) * (t - a));
                     return e - (r - t) * (r - t) * o;
                 };
-                const qpt = (e, t, r, n, a = 1) => (a * ((n - t) * 3600) - r) / (e + r);
+                const qpt = (e, t, r, n, a = 1) => a * ((n - t) * 3600) / (e + r);
                 const Bpt = (e, t, r, n, a, o) => {
                     const g = RETAIL_ADJUSTMENT[e] ?? 1;
                     const s = Math.min(Math.max(2 - n, 0), 2),
@@ -12433,7 +12623,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
             const o = (n + e) / ((t - a) * (t - a));
             return e - (r - t) * (r - t) * o;
         };
-        const qpt = (e, t, r, n, a = 1) => (a * ((n - t) * 3600) - r) / (e + r);
+        const qpt = (e, t, r, n, a = 1) => a * ((n - t) * 3600) / (e + r);
         const Bpt = (e, t, r, n, a, o) => {
             const g = RETAIL_ADJUSTMENT[e] ?? 1;
             const s = Math.min(Math.max(2 - n, 0), 2),
@@ -13774,71 +13964,6 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
     }, 500);
   })();
 
-  // src/constants/buildingMap.js
-  var BUILDING_NAME_PREFIX = "be-bl-";
-  var BUILDING_NAMES = Object.freeze({
-    "be-bl-a": "\u6C7D\u8F66\u7814\u53D1\u6240",
-    "be-bl-b": "\u755C\u7267\u5B9E\u9A8C\u5BA4",
-    "be-bl-c": "\u5316\u5B66\u5B9E\u9A8C\u5BA4",
-    "be-bl-d": "\u4E94\u91D1\u5546\u5E97",
-    "be-bl-e": "\u5C60\u5BB0\u573A",
-    "be-bl-f": "\u65F6\u88C5\u8BBE\u8BA1\u4E2D\u5FC3",
-    "be-bl-g": "\u603B\u627F\u5305\u5546",
-    "be-bl-h": "\u7269\u7406\u5B66\u5B9E\u9A8C\u5BA4",
-    "be-bl-i": "\u78E8\u574A",
-    "be-bl-j": "\u70D8\u7119\u5382",
-    "be-bl-k": "\u98DF\u54C1\u52A0\u5DE5\u5382",
-    "be-bl-l": "\u53D1\u5C04\u53F0",
-    "be-bl-m": "\u4E2D\u592E\u53A8\u623F",
-    "be-bl-n": "\u94F6\u884C",
-    "be-bl-o": "\u6DF7\u51DD\u571F\u5382",
-    "be-bl-p": "\u4F5C\u7269\u7814\u7A76\u4E2D\u5FC3",
-    "be-bl-q": "\u53A8\u623F",
-    "be-bl-r": "\u9910\u9986",
-    "be-bl-s": "\u8F6F\u4EF6\u7814\u53D1\u9662",
-    "be-bl-x": "\u5EFA\u6750\u5382",
-    "be-bl-1": "\u6C7D\u8F66\u5382",
-    "be-bl-2": "\u8F66\u884C",
-    "be-bl-3": "\u795E\u5E99",
-    "be-bl-4": "\u516C\u56ED",
-    "be-bl-5": "\u4EBA\u5DE5\u6E56",
-    "be-bl-6": "\u996E\u6599\u5DE5\u5382",
-    "be-bl-7": "\u822A\u7A7A\u822A\u5929\u5382",
-    "be-bl-8": "\u822A\u7A7A\u7535\u5B50\u5668\u4EF6\u5382",
-    "be-bl-9": "\u5782\u76F4\u6574\u5408\u8BBE\u65BD",
-    "be-bl-0": "\u673A\u5E93",
-    "be-bl-A": "\u52A0\u6CB9\u7AD9",
-    "be-bl-B": "\u9500\u552E\u529E\u516C\u5BA4",
-    "be-bl-C": "\u7535\u5B50\u4EA7\u54C1\u5546\u5E97",
-    "be-bl-D": "\u63A8\u8FDB\u5668\u5DE5\u5382",
-    "be-bl-E": "\u53D1\u7535\u5382",
-    "be-bl-F": "\u7267\u573A",
-    "be-bl-G": "\u751F\u9C9C\u5546\u5E97",
-    "be-bl-H": "\u65F6\u88C5\u5546\u5E97",
-    "be-bl-L": "\u7535\u5B50\u4EA7\u54C1\u5382",
-    "be-bl-M": "\u77FF\u4E95",
-    "be-bl-T": "\u65F6\u88C5\u5382",
-    "be-bl-O": "\u6CB9\u4E95",
-    "be-bl-P": "\u519C\u573A",
-    "be-bl-Q": "\u91C7\u77F3\u573A",
-    "be-bl-R": "\u70BC\u6CB9\u5382",
-    "be-bl-S": "\u8D27\u8FD0\u7AD9",
-    "be-bl-W": "\u6C34\u5E93",
-    "be-bl-Y": "\u6750\u6599\u52A0\u5DE5\u5382",
-    "be-bl-t": "\u4E07\u5723\u8282\u96C6\u5E02",
-    "be-bl-u": "Xmas\u5E02\u573A",
-    "be-bl-v": "\u68EE\u6797\u82D7\u5703",
-    "be-bl-y": "\u5B66\u9662",
-    "be-bl-z": "\u6C99\u6EE9\u96C6\u5E02",
-    "be-bl-I": "\u6625\u5B63\u96C6\u5E02"
-  });
-  function getBuildingName(code, fallback = "") {
-    if (code === void 0 || code === null) return fallback;
-    const rawCode = String(code);
-    const key = rawCode.startsWith(BUILDING_NAME_PREFIX) ? rawCode : BUILDING_NAME_PREFIX + rawCode;
-    return Object.prototype.hasOwnProperty.call(BUILDING_NAMES, key) ? BUILDING_NAMES[key] : fallback;
-  }
-
   // src/features/chatEmojiPicker.js
   registerExportInfo({
     name: "\u804A\u5929\u8868\u60C5\u9009\u62E9\u5668\u6700\u8FD1\u4F7F\u7528",
@@ -13968,7 +14093,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       const assets = parseAssetMap(raw);
       const resources = [];
       const seenResources = /* @__PURE__ */ new Set();
-      const resourceRe = /\bdbLetter:\s*(\d+),[\s\S]{0,2500}?image:\s*"images\/resources\/([^"]+)"/g;
+      const resourceRe = /\bdbLetter:\s*(\d+),(?:(?!\bdbLetter:)[\s\S]){0,2500}?image:\s*"images\/resources\/([^"]+)"/g;
       let match2;
       while ((match2 = resourceRe.exec(raw)) !== null) {
         const id = Number(match2[1]);
@@ -13983,18 +14108,19 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       resources.sort((a, b) => Number(a.code.replace(/\D/g, "")) - Number(b.code.replace(/\D/g, "")));
       const buildings = [];
       const seenBuildings = /* @__PURE__ */ new Set();
-      const buildingRe = /\bdbLetter:\s*"([A-Za-z0-9])",[\s\S]{0,4000}?levelImages:\s*\[\s*\{\s*level:\s*\d+,\s*image:\s*"([^"]+)"/g;
+      const buildingRe = /\bdbLetter:\s*(?:"([A-Za-z0-9])"|([0-9]+)),(?:(?!\bdbLetter:)[\s\S]){0,4000}?levelImages:\s*\[\s*\{\s*level:\s*\d+,\s*image:\s*"([^"]+)"/g;
       while ((match2 = buildingRe.exec(raw)) !== null) {
-        const file = match2[2];
-        if (!file.startsWith("images/buildings/") || seenBuildings.has(match2[1])) continue;
-        seenBuildings.add(match2[1]);
+        const id = normalizeBuildingKind(match2[1] ?? Number(match2[2]));
+        const file = match2[3];
+        if (id === null || !file.startsWith("images/buildings/") || seenBuildings.has(id)) continue;
+        seenBuildings.add(id);
         buildings.push({
-          code: `:bd-${match2[1]}:`,
-          name: getBuildingName(match2[1], ""),
+          code: `:bd-${id}:`,
+          name: getBuildingName(id, ""),
           image: resolveAssetUrl(assets, file)
         });
       }
-      buildings.sort((a, b) => a.code.localeCompare(b.code));
+      buildings.sort((a, b) => Number(a.code.slice(4, -1)) - Number(b.code.slice(4, -1)));
       const eggs = [];
       const eggRe = /id:\s*"([A-Z0-9_]+)",\s*rarity:\s*"[A-Z]+",\s*image:\s*"([^"]+)"/g;
       while ((match2 = eggRe.exec(raw)) !== null) {
@@ -14109,7 +14235,14 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
     function getRecentCodes() {
       try {
         const raw = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
-        return Array.isArray(raw) ? raw.filter((code) => typeof code === "string") : [];
+        const legacy = Array.isArray(raw);
+        const codes = legacy ? raw : raw?.version === 2 && Array.isArray(raw.codes) ? raw.codes : [];
+        return [...new Set(codes.filter((code) => typeof code === "string").map((code) => {
+          if (!legacy || !code.startsWith(":bd-")) return code;
+          const match2 = code.match(/^:bd-([A-Za-z0-9]):$/);
+          const id = match2 ? normalizeBuildingKind(match2[1]) : null;
+          return id === null ? null : `:bd-${id}:`;
+        }).filter(Boolean))].slice(0, RECENT_MAX);
       } catch (e) {
         return [];
       }
@@ -14119,7 +14252,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       list.unshift(code);
       if (list.length > RECENT_MAX) list.length = RECENT_MAX;
       try {
-        localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+        localStorage.setItem(RECENT_KEY, JSON.stringify({ version: 2, codes: list }));
       } catch (e) {
       }
     }
@@ -15154,18 +15287,6 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
   var PRICE_UPPER_LIMIT = 10;
   var QUALITY_IDS = Array.from({ length: 13 }, (_, index) => index);
   var CHAT_QUALITY_COLUMN_LIMIT = 5;
-  var STORE_NAMES = {
-    "2": "\u8F66\u884C",
-    G: "\u751F\u9C9C\u5546\u5E97",
-    A: "\u52A0\u6CB9\u7AD9",
-    C: "\u7535\u5B50\u4EA7\u54C1\u5546\u5E97",
-    H: "\u65F6\u88C5\u5546\u5E97",
-    d: "\u4E94\u91D1\u5546\u5E97",
-    t: "\u4E07\u5723\u8282\u96C6\u5E02",
-    z: "\u6C99\u6EE9\u96C6\u5E02",
-    I: "\u6625\u5B63\u96C6\u5E02",
-    u: "Xmas\u5E02\u573A"
-  };
   var CALCULATION_REASON_LABELS = {
     "missing-price-data": "\u7F3A\u5C11\u5E73\u5747\u4EF7\u6216\u9971\u548C\u5EA6",
     "missing-store": "\u7F3A\u5C11\u5546\u5E97\u5F52\u5C5E",
@@ -15281,7 +15402,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
         resourceIds.sort((a, b) => a - b);
         return {
           storeKind,
-          storeName: STORE_NAMES[storeKind] || `\u5546\u5E97 ${storeKind}`,
+          storeName: getBuildingName(storeKind, `\u5546\u5E97 ${storeKind}`),
           resourceIds
         };
       }).filter((group) => group.resourceIds.length);
@@ -15348,7 +15469,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
                     Math.pow(productionCost - modeledData.modeledProductionCostPerUnit, 2);
                 const adjusted = fixedCost -
                     Math.pow(price - productionCost, 2) * curve;
-                return (quantity * ((price - modeledData.modeledProductionCostPerUnit) * 3600) - storeWages) /
+                return quantity * ((price - modeledData.modeledProductionCostPerUnit) * 3600) /
                     (adjusted + storeWages);
             }
 
@@ -16288,7 +16409,15 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       if (!dataStr) return true;
       try {
         const data2 = JSON.parse(dataStr);
-        if (data2.sourceSchema !== CONSTANTS_SCHEMA_VERSION) return true;
+        if (data2.sourceSchema !== CONSTANTS_SCHEMA_VERSION) {
+          try {
+            if (data2.sourceSchema !== "split-bundle-v1") throw new Error("\u65E7\u7F13\u5B58\u6765\u6E90\u4E0D\u5B8C\u6574");
+            Storage.save("constants", normalizeConstantsBuildingIds(data2));
+          } catch {
+            localStorage.removeItem(STORAGE_KEY);
+          }
+          return true;
+        }
         const lastTime = new Date(data2.timestamp).getTime();
         const now = Date.now();
         return now - lastTime > ONE_HOUR;
@@ -16419,7 +16548,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
       const o = (n + e) / ((t - a) * (t - a));
       return e - (r - t) * (r - t) * o;
     };
-    const qpt = (e, t, r, n, a = 1) => (a * ((n - t) * 3600) - r) / (e + r);
+    const qpt = (e, t, r, n, a = 1) => a * ((n - t) * 3600) / (e + r);
     const Bpt = (e, t, r, n, a, o) => {
       const g = RETAIL_ADJUSTMENT5[e] ?? 1;
       const s = Math.min(Math.max(2 - n, 0), 2), l = Math.max(0.9, s / 2 + 0.5), c = r / 12;
@@ -18518,7 +18647,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
         const productionCost = modeledData.modeledProductionCostPerUnit + (fixedCost + (modeledData.modeledStoreWages ?? 0)) / unitsSold;
         const overhead = (modeledData.modeledStoreWages ?? 0) / Math.pow(productionCost - modeledData.modeledProductionCostPerUnit, 2);
         const adjusted = fixedCost - (price - productionCost) * (price - productionCost) * overhead;
-        const seconds = (quantity2 * ((price - modeledData.modeledProductionCostPerUnit) * 3600) - (modeledData.modeledStoreWages ?? 0)) / (adjusted + (modeledData.modeledStoreWages ?? 0));
+        const seconds = quantity2 * ((price - modeledData.modeledProductionCostPerUnit) * 3600) / (adjusted + (modeledData.modeledStoreWages ?? 0));
         if (!Number.isFinite(seconds) || seconds <= 0) return NaN;
         let duration = seconds / acceleration2 / size2;
         duration -= duration * salesModifier / 100;
@@ -18645,7 +18774,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
             const o = (n + e) / ((t - a) * (t - a));
             return e - (r - t) * (r - t) * o;
         };
-        const qpt = (e, t, r, n, a = 1) => (a * ((n - t) * 3600) - r) / (e + r);
+        const qpt = (e, t, r, n, a = 1) => a * ((n - t) * 3600) / (e + r);
         const Bpt = (e, t, r, n, a, o) => {
             const g = RETAIL_ADJUSTMENT[e] ?? 1;
             const s = Math.min(Math.max(2 - n, 0), 2),
@@ -20319,62 +20448,62 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
     })();
     (function() {
       const BASE_WAGES = {
-        "0": 759,
-        "1": 448.5,
-        "2": 379.5,
-        "3": 0,
-        "4": 0,
-        "5": 0,
-        "6": 241.5,
-        "7": 586.5,
-        "8": 724.5,
-        "9": 759,
-        "A": 345,
-        "a": 552,
-        "b": 414,
-        "B": 586.5,
-        "C": 172.5,
-        "c": 414,
-        "D": 621,
-        "d": 172.5,
-        "E": 414,
-        "e": 414,
-        "F": 138,
-        "f": 448.5,
-        "G": 138,
-        "g": 345,
-        "H": 310.5,
-        "h": 586.5,
-        "I": 241.5,
-        "i": 379.5,
-        "j": 448.5,
-        "k": 379.5,
-        "L": 379.5,
-        "l": 517.5,
-        "M": 276,
-        "m": 655.5,
-        "n": 0,
-        "O": 517.5,
-        "o": 379.5,
-        "P": 103.5,
-        "p": 448.5,
-        "q": 517.5,
-        "Q": 276,
-        "R": 483,
-        "r": 586.5,
-        "S": 310.5,
-        "s": 586.5,
-        "T": 138,
-        "t": 207,
-        "u": 241.5,
-        "v": 79.35,
-        "W": 345,
-        "x": 483,
-        "Y": 414,
-        "y": 0,
-        "z": 241.5
+        30: 759,
+        21: 448.5,
+        22: 379.5,
+        23: 0,
+        24: 0,
+        25: 0,
+        26: 241.5,
+        27: 586.5,
+        28: 724.5,
+        29: 759,
+        31: 345,
+        1: 552,
+        2: 414,
+        32: 586.5,
+        33: 172.5,
+        3: 414,
+        34: 621,
+        4: 172.5,
+        35: 414,
+        5: 414,
+        36: 138,
+        6: 448.5,
+        37: 138,
+        7: 345,
+        38: 310.5,
+        8: 586.5,
+        54: 241.5,
+        9: 379.5,
+        10: 448.5,
+        11: 379.5,
+        39: 379.5,
+        12: 517.5,
+        40: 276,
+        13: 655.5,
+        14: 0,
+        42: 517.5,
+        15: 379.5,
+        43: 103.5,
+        16: 448.5,
+        17: 517.5,
+        44: 276,
+        45: 483,
+        18: 586.5,
+        46: 310.5,
+        19: 586.5,
+        41: 138,
+        49: 207,
+        50: 241.5,
+        51: 79.35,
+        47: 345,
+        20: 483,
+        48: 414,
+        52: 0,
+        53: 241.5
       };
-      const ADMIN_OVERHEAD_EXCLUDED_KINDS = /* @__PURE__ */ new Set(["3", "4", "5", "n"]);
+      const ADMIN_OVERHEAD_EXCLUDED_KINDS = /* @__PURE__ */ new Set([23, 24, 25, 14]);
       function escapeHtml(value) {
         return String(value).replace(/[&<>"']/g, (char) => ({
           "&": "&amp;",
@@ -20413,7 +20542,7 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
         let totalBuildingLevel = 0;
         for (const building of buildings || []) {
           if (String(building.position) === "P") continue;
-          if (ADMIN_OVERHEAD_EXCLUDED_KINDS.has(String(building.kind))) continue;
+          if (ADMIN_OVERHEAD_EXCLUDED_KINDS.has(normalizeBuildingKind(building.kind))) continue;
           const level = Number(building.size);
           if (Number.isFinite(level) && level > 0) totalBuildingLevel += level;
         }
@@ -20431,23 +20560,24 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
         const groups = /* @__PURE__ */ new Map();
         for (const b of buildings) {
           if (String(b.position) === "P") continue;
-          const baseWage = BASE_WAGES[b.kind];
+          const kind = normalizeBuildingKind(b.kind);
+          const baseWage = BASE_WAGES[kind];
           if (baseWage === void 0 || baseWage === 0) continue;
           const level = Number(b.size);
           if (!Number.isFinite(level) || level <= 0) continue;
           const robotMultiplier = typeof b.robotsSpecialization === "number" ? 0.97 : 1;
           const fee = baseWage * level * 24 * robotMultiplier * overheadRate;
-          let group = groups.get(b.kind);
+          let group = groups.get(kind);
           if (!group) {
             group = {
-              kind: b.kind,
-              name: getBuildingName(b.kind, `\u5EFA\u7B51 ${b.kind}`),
+              kind,
+              name: getBuildingName(kind, `\u5EFA\u7B51 ${b.kind}`),
               count: 0,
               totalLevel: 0,
               robotLevel: 0,
               fee: 0
             };
-            groups.set(b.kind, group);
+            groups.set(kind, group);
           }
           group.count += 1;
           group.totalLevel += level;
@@ -21200,14 +21330,40 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
         }
       }
       var observer3 = null;
-      var initAttempted = false;
+      var observedContainers = [];
+      var initTimer = null;
+      function destroy5() {
+        if (observer3) {
+          observer3.disconnect();
+          observer3 = null;
+        }
+        observedContainers = [];
+        if (initTimer !== null) {
+          clearTimeout(initTimer);
+          initTimer = null;
+        }
+      }
+      function scheduleInit(delay) {
+        if (initTimer !== null) return;
+        initTimer = setTimeout(function() {
+          initTimer = null;
+          init6();
+        }, delay);
+      }
       function init6() {
-        if (initAttempted) return;
-        initAttempted = true;
-        if (!isEnabled3()) return;
+        if (!isEnabled3()) {
+          destroy5();
+          return;
+        }
+        var containers = Array.from(findChatContainers());
+        if (containers.length === observedContainers.length && containers.every(function(container, index) {
+          return container === observedContainers[index];
+        })) return;
+        destroy5();
+        if (containers.length === 0) return;
+        observedContainers = containers;
         injectStyles();
         scanAll();
-        if (observer3) observer3.disconnect();
         observer3 = new MutationObserver(function(mutations) {
           if (!isEnabled3()) return;
           for (var mi = 0; mi < mutations.length; mi++) {
@@ -21226,7 +21382,6 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
             }
           }
         });
-        var containers = findChatContainers();
         for (var i = 0; i < containers.length; i++) {
           observer3.observe(containers[i], { childList: true, subtree: true });
         }
@@ -21238,16 +21393,16 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
         }
         if (lastUrl !== location.href) {
           lastUrl = location.href;
-          initAttempted = false;
-          if (observer3) {
-            observer3.disconnect();
-            observer3 = null;
-          }
-          setTimeout(init6, 300);
+          destroy5();
+          if (isEnabled3()) scheduleInit(300);
+        } else if (!isEnabled3()) {
+          destroy5();
+        } else {
+          scheduleInit(100);
         }
       }).observe(document, { subtree: true, childList: true });
-      setTimeout(init6, 500);
-      return { init: init6 };
+      scheduleInit(500);
+      return { init: init6, destroy: destroy5 };
     })();
     (function() {
       "use strict";
@@ -21912,4 +22067,4 @@ ${shortage.map((entry) => `:re-${entry.kind}: x${entry.amount.toLocaleString("en
   })();
 })();
 
-// @changelog 新增聊天室向上滚动加载历史记录，避免重复请求；修复共享 CSS 迁移后自动数量按钮、聊天室多窗口色弱辅助与屏蔽入口、聊天室标题切换按钮，以及销售办公室交付按钮的显示或定位问题。
+// @changelog 适配建筑更新和最新零售算法，修复聊天图片预览，新增合同固定价跳过 MP 选项，优化二次确认设置。
