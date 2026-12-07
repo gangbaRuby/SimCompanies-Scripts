@@ -1,3 +1,4 @@
+import { normalizeBuildingKind } from '../constants/buildingMap.js';
 import { getRealmIdFromLink } from '../core/storage.js';
 import { normalizeSalesOrders, normalizeSalesStock, calculateSalesShortage, optimizeSalesOrders } from '../utils/salesOfficeOptimizer.js';
 import { resourceIdNameMap } from '../constants/resourceMap.js';
@@ -521,7 +522,7 @@ async function loadSalesData(owner, all, requireCost) {
         throw new Error('建筑数据所属公司尚未同步，请先进入地图并刷新，再返回大楼重试。');
     }
     const currentId = Number(route.match(/\/b\/(\d+)/)?.[1]);
-    const offices = buildings.filter(building => building?.kind === 'B' && (all || building.id === currentId));
+    const offices = buildings.filter(building => normalizeBuildingKind(building?.kind) === 32 && (all || building.id === currentId));
     if (!offices.some(building => building.id === currentId)) {
         throw new Error('建筑数据中没有当前销售办公室，请先进入地图并刷新，再返回大楼重试。');
     }

@@ -22,6 +22,8 @@
 
 领域 API 响应截取的字段、公司/领域隔离和原有主动更新边界，见 [领域数据响应截取](region-data-capture.md)。
 
+建筑数字 ID、旧字符快照与缓存的转换边界，见 [建筑数字 ID 兼容维护说明](building-ids.md)。
+
 ## 修改流程
 
 1. 确认页面 URL，并从 `index.js` 启动流程追踪到 `pageObserver`。

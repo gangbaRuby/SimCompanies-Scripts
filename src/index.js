@@ -27,7 +27,7 @@ import { RegionData } from './features/regionData.js';
 import { Storage } from './features/dataStorage.js';
 import { ConstantsAutoUpdater, RegionAutoUpdater } from './features/autoUpdaters.js';
 import { resourceIdNameMap } from './constants/resourceMap.js';
-import { getBuildingName } from './constants/buildingMap.js';
+import { getBuildingName, normalizeBuildingKind } from './constants/buildingMap.js';
 import './features/pageModuleConfig.js';
 import { getRealmIdFromLink, getScopedKey } from './core/storage.js';
 import { isDarkMode, DM, theme, showToast } from './utils/ui.js';
@@ -4545,22 +4545,22 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
     // 模块17：COO收益计算
     // ======================
     (function () {
-        // 建筑 kind → 基本时薪映射（严格区分大小写）
+        // 当前数字建筑 ID → 基本时薪；金额沿用原表。
         const BASE_WAGES = {
-            '0': 759, '1': 448.5, '2': 379.5, '3': 0, '4': 0, '5': 0,
-            '6': 241.5, '7': 586.5, '8': 724.5, '9': 759,
-            'A': 345, 'a': 552, 'b': 414, 'B': 586.5, 'C': 172.5,
-            'c': 414, 'D': 621, 'd': 172.5, 'E': 414, 'e': 414,
-            'F': 138, 'f': 448.5, 'G': 138, 'g': 345, 'H': 310.5,
-            'h': 586.5, 'I': 241.5, 'i': 379.5, 'j': 448.5, 'k': 379.5,
-            'L': 379.5, 'l': 517.5, 'M': 276, 'm': 655.5, 'n': 0,
-            'O': 517.5, 'o': 379.5, 'P': 103.5, 'p': 448.5, 'q': 517.5,
-            'Q': 276, 'R': 483, 'r': 586.5, 'S': 310.5, 's': 586.5,
-            'T': 138, 't': 207, 'u': 241.5, 'v': 79.35, 'W': 345,
-            'x': 483, 'Y': 414, 'y': 0, 'z': 241.5
+            30: 759, 21: 448.5, 22: 379.5, 23: 0, 24: 0, 25: 0,
+            26: 241.5, 27: 586.5, 28: 724.5, 29: 759,
+            31: 345, 1: 552, 2: 414, 32: 586.5, 33: 172.5,
+            3: 414, 34: 621, 4: 172.5, 35: 414, 5: 414,
+            36: 138, 6: 448.5, 37: 138, 7: 345, 38: 310.5,
+            8: 586.5, 54: 241.5, 9: 379.5, 10: 448.5, 11: 379.5,
+            39: 379.5, 12: 517.5, 40: 276, 13: 655.5, 14: 0,
+            42: 517.5, 15: 379.5, 43: 103.5, 16: 448.5, 17: 517.5,
+            44: 276, 45: 483, 18: 586.5, 46: 310.5, 19: 586.5,
+            41: 138, 49: 207, 50: 241.5, 51: 79.35, 47: 345,
+            20: 483, 48: 414, 52: 0, 53: 241.5
         };
 
-        const ADMIN_OVERHEAD_EXCLUDED_KINDS = new Set(['3', '4', '5', 'n']);
+        const ADMIN_OVERHEAD_EXCLUDED_KINDS = new Set([23, 24, 25, 14]);
 
         function escapeHtml(value) {
             return String(value).replace(/[&<>"']/g, char => ({
@@ -4604,7 +4604,7 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
             let totalBuildingLevel = 0;
             for (const building of buildings || []) {
                 if (String(building.position) === 'P') continue;
-                if (ADMIN_OVERHEAD_EXCLUDED_KINDS.has(String(building.kind))) continue;
+                if (ADMIN_OVERHEAD_EXCLUDED_KINDS.has(normalizeBuildingKind(building.kind))) continue;
                 const level = Number(building.size);
                 if (Number.isFinite(level) && level > 0) totalBuildingLevel += level;
             }
@@ -4626,24 +4626,25 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
             for (const b of buildings) {
                 // P 位置（如停车场/装饰）不产生管理费，其余位置均计入
                 if (String(b.position) === 'P') continue;
-                const baseWage = BASE_WAGES[b.kind];
+                const kind = normalizeBuildingKind(b.kind);
+                const baseWage = BASE_WAGES[kind];
                 if (baseWage === undefined || baseWage === 0) continue;
                 const level = Number(b.size);
                 if (!Number.isFinite(level) || level <= 0) continue;
                 // 机器人：robotsSpecialization 为数字则表示安装了机器人，减少3%管理费即 *0.97
                 const robotMultiplier = (typeof b.robotsSpecialization === 'number') ? 0.97 : 1;
                 const fee = baseWage * level * 24 * robotMultiplier * overheadRate;
-                let group = groups.get(b.kind);
+                let group = groups.get(kind);
                 if (!group) {
                     group = {
-                        kind: b.kind,
-                        name: getBuildingName(b.kind, `建筑 ${b.kind}`),
+                        kind,
+                        name: getBuildingName(kind, `建筑 ${b.kind}`),
                         count: 0,
                         totalLevel: 0,
                         robotLevel: 0,
                         fee: 0
                     };
-                    groups.set(b.kind, group);
+                    groups.set(kind, group);
                 }
                 group.count += 1;
                 group.totalLevel += level;

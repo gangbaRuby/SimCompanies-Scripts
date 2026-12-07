@@ -1,3 +1,4 @@
+import { normalizeBuildingKind } from '../constants/buildingMap.js';
 import { resourceIdNameMap } from '../constants/resourceMap.js';
 import { getRealmIdFromLink, getScopedKey } from '../core/storage.js';
 import { registerExportInfo } from '../core/exportInfo.js';
@@ -6,7 +7,7 @@ import { registerExportInfo } from '../core/exportInfo.js';
 // 餐馆备货提醒（插入式表格 + 全部餐馆合计 + 品质明细 + 详细设置）
 // ----------------------
 // 识别方式：从 URL 提取 /b/<id>，在捕获的 buildings 数据（requestHooks 存储的
-// SimcompaniesRetailCalculation_<realm>.buildings）中查找 kind === "r" 的建筑。
+// SimcompaniesRetailCalculation_<realm>.buildings）中查找 kind 为 18（兼容旧快照的 "r"） 的建筑。
 // 定位方式：找到 <label>菜单/Menu/Restaurant menu/菜單</label>，插入到其父元素末尾
 // （不依赖任何 CSS 类名）。
 // 数据：
@@ -221,7 +222,7 @@ const RestaurantStockReminder = (function () {
 
     function findRestaurant(buildings, buildingId) {
         if (!Array.isArray(buildings)) return null;
-        return buildings.find(b => b && b.kind === 'r' && String(b.id) === String(buildingId)) || null;
+        return buildings.find(b => b && normalizeBuildingKind(b.kind) === 18 && String(b.id) === String(buildingId)) || null;
     }
 
     function findMenuContainer() {
@@ -885,7 +886,7 @@ const RestaurantStockReminder = (function () {
             return;
         }
 
-        const allRestaurants = Array.isArray(buildings) ? buildings.filter(b => b && b.kind === 'r') : [];
+        const allRestaurants = Array.isArray(buildings) ? buildings.filter(b => b && normalizeBuildingKind(b.kind) === 18) : [];
         // 清理已拆除餐馆的设置残留（仅当建筑快照非空时执行，避免误删）
         if (allRestaurants.length > 0) {
             const pruneSettings = loadSettings();

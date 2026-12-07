@@ -1,6 +1,39 @@
+import { normalizeBuildingKind } from '../constants/buildingMap.js';
 
 
-export const CONSTANTS_SCHEMA_VERSION = 'split-bundle-v1';
+export const CONSTANTS_SCHEMA_VERSION = 'split-bundle-buildings-v2';
+
+// 升级旧常量缓存与旧 bundle 的建筑字段；产品 dbLetter 和资源 ID 保持原值。
+export function normalizeConstantsBuildingIds(constants) {
+    if (!constants || typeof constants !== 'object') throw new Error('基础数据无法读取');
+    const remap = table => {
+        if (!table || typeof table !== 'object' || Array.isArray(table)) throw new Error('建筑数据缺失');
+        const legacy = Object.keys(table).some(key => !/^[0-9]+$/.test(key));
+        return Object.fromEntries(Object.entries(table).map(([key, value]) => {
+            const id = legacy ? normalizeBuildingKind(key) : normalizeBuildingKind(Number(key));
+            if (id === null) throw new Error('建筑类型无法识别');
+            return [id, value];
+        }));
+    };
+    const sales = remap(constants.data?.SALES);
+    delete sales[18];
+    delete sales[32];
+    const salaries = remap(constants.buildingsSalaryModifier);
+    if (Object.keys(salaries).length !== 54 || !Object.values(salaries).every(value => Number.isFinite(value) && value >= 0) ||
+        Object.keys(sales).length !== 10 || !Object.values(sales).every(Array.isArray)) {
+        throw new Error('建筑基础数据不完整，请重新更新基础数据');
+    }
+    const resources = constants.constantsResources;
+    if (!resources || typeof resources !== 'object') throw new Error('物品基础数据缺失');
+    const normalizedResources = Object.fromEntries(Object.entries(resources).map(([key, resource]) => {
+        if (!resource || resource.producedAt == null) return [key, resource];
+        const producedAt = normalizeBuildingKind(resource.producedAt);
+        if (producedAt === null) throw new Error('物品生产建筑无法识别');
+        return [key, { ...resource, producedAt }];
+    }));
+    return { ...constants, sourceSchema: CONSTANTS_SCHEMA_VERSION, data: { ...constants.data, SALES: sales },
+        buildingsSalaryModifier: salaries, constantsResources: normalizedResources };
+}
 
 export const constantsData = (() => {
     // 私有变量存储处理后的内容
@@ -71,88 +104,34 @@ export const constantsData = (() => {
                 if (keyMatch) {
                     const varName = keyMatch[1];
                     data[key] = extractValue(varName);
-
-                    // 如果是 SALES，删掉 B 和 r 即删除大楼和餐馆此类非传统零售
-                    if (key === 'SALES' && data[key]) {
-                        delete data[key]['B'];
-                        delete data[key]['r'];
-                    }
                 } else {
                     console.warn(`${key} 未找到`);
                 }
             });
 
-            // 提取建筑工资系数
+            // 按 dbLetter 所在的建筑对象读取工资，避免把相邻建筑或产品的数字编码混在一起。
             function extractSalaryModifiers(str) {
                 const result = {};
-
-                // ✅ 处理第一种格式：多个变量赋值
-                const varAssignRegex = /(\w+)\s*=\s*{/g;
+                const dbLetterRegex = /dbLetter\s*:\s*(?:"([A-Za-z0-9])"|([0-9]+))\s*,/g;
                 let match;
-
-                while ((match = varAssignRegex.exec(str)) !== null) {
-                    const startIndex = varAssignRegex.lastIndex - 1;
-                    let braceCount = 1;
-                    let currentIndex = startIndex + 1;
-
-                    while (braceCount > 0 && currentIndex < str.length) {
-                        if (str[currentIndex] === '{') braceCount++;
-                        else if (str[currentIndex] === '}') braceCount--;
-                        currentIndex++;
-                    }
-
-                    if (braceCount === 0) {
-                        const objText = str.slice(startIndex, currentIndex);
-                        const dbLetterMatch = objText.match(/dbLetter\s*:\s*"(\w+)"/);
-                        const salaryMatch = objText.match(/salaryModifier\s*:\s*([.\d]+)/);
-
-                        if (dbLetterMatch && salaryMatch) {
-                            const dbLetter = dbLetterMatch[1];
-                            const salary = parseFloat(salaryMatch[1]);
-                            result[dbLetter] = salary;
-                        }
-                    }
-                }
-
-                // ✅ 处理第二种格式：对象字面量内部嵌套对象（带数字键）
-                const objectEntryRegex = /\d+\s*:\s*{[\s\S]*?}/g;
-                const entries = str.match(objectEntryRegex) || [];
-
-                for (const entry of entries) {
-                    const dbLetterMatch = entry.match(/dbLetter\s*:\s*"(\w+)"/);
-                    const salaryMatch = entry.match(/salaryModifier\s*:\s*([.\d]+)/);
-
-                    if (dbLetterMatch && salaryMatch) {
-                        const dbLetter = dbLetterMatch[1];
-                        const salary = parseFloat(salaryMatch[1]);
-                        result[dbLetter] = salary;
-                    }
-                }
-
-                // Fallback: scan every quoted dbLetter and read salaryModifier from its own object.
-                const dbLetterRegex = /dbLetter\s*:\s*"(\w+)"/g;
-                let dbLetterMatch;
-                while ((dbLetterMatch = dbLetterRegex.exec(str)) !== null) {
-                    const openBrace = str.lastIndexOf('{', dbLetterMatch.index);
-                    if (openBrace === -1) continue;
+                while ((match = dbLetterRegex.exec(str)) !== null) {
+                    const id = normalizeBuildingKind(match[1] ?? Number(match[2]));
+                    if (id === null) continue;
+                    const start = str.lastIndexOf('{', match.index);
+                    if (start < 0) continue;
                     let depth = 0;
-                    for (let i = openBrace; i < str.length; i++) {
-                        const ch = str[i];
-                        if (ch === '{') depth++;
-                        else if (ch === '}') depth--;
-                        if (depth === 0) {
-                            const objText = str.slice(openBrace, i + 1);
-                            const salaryMatch = objText.match(/salaryModifier\s*:\s*([.\d]+)/);
-                            if (salaryMatch) result[dbLetterMatch[1]] = parseFloat(salaryMatch[1]);
-                            break;
-                        }
+                    for (let index = start; index < str.length; index++) {
+                        if (str[index] === '{') depth++;
+                        else if (str[index] === '}') depth--;
+                        if (depth !== 0) continue;
+                        const salary = str.slice(start, index + 1).match(/salaryModifier\s*:\s*([.0-9]+)/);
+                        if (salary) result[id] = Number(salary[1]);
+                        break;
                     }
                 }
-
                 return result;
             }
             const buildingsSalaryModifier = extractSalaryModifiers(rawContent);
-
 
             // 提取物品不同周期的基本参数
             const extractJSONData = (str) => {
@@ -216,14 +195,14 @@ export const constantsData = (() => {
             }
             const constantsResources = JSON.parse(JSON.stringify(extractMntFromRaw(rawContent)));
 
-            return {
+            return normalizeConstantsBuildingIds({
                 sourceSchema: CONSTANTS_SCHEMA_VERSION,
                 data: data,
                 buildingsSalaryModifier: buildingsSalaryModifier,
                 retailInfo: retailInfo,
                 constantsResources: constantsResources,
                 timestamp: new Date().toISOString()
-            };
+            });
 
         } catch (error) {
             console.error('初始化失败:', error);

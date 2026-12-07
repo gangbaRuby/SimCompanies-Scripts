@@ -5,6 +5,6 @@ export const state = {
     SCXXCS: 0,
     PROFIT_PER_BUILDING_LEVEL: 370,
     RETAIL_ADJUSTMENT: {
-        B: 2.28
+        32: 2.28
     }
 };

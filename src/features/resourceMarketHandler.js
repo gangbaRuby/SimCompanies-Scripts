@@ -1,3 +1,4 @@
+import { normalizeBuildingKind } from '../constants/buildingMap.js';
 import { DM } from '../utils/ui.js';
 import { state } from '../core/state.js';
 import { executiveCustomButton } from './executiveBoardroom.js';
@@ -75,7 +76,7 @@ const MESSAGE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 512 512" styl
                 let totalLevel = 0;
                 let count = 0;
                 for (const building of buildings) {
-                    if (String(building?.kind) !== String(buildingKind)) continue;
+                    if (normalizeBuildingKind(building?.kind) !== Number(buildingKind)) continue;
                     const level = Number(building?.size);
                     if (!Number.isFinite(level) || level <= 0) continue;
                     totalLevel += level;
