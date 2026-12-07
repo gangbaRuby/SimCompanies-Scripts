@@ -1,3 +1,4 @@
+import { normalizeBuildingKind } from '../constants/buildingMap.js';
 import { getRealmIdFromLink } from './storage.js';
 import { RegionData } from '../features/regionData.js';
 import { installRegionDataCapture } from './regionDataCapture.js';
@@ -25,7 +26,7 @@ installRegionDataCapture();
     // 处理函数
     function processBuildings(buildings) {
         const academyResult = buildings
-            .filter(t => t.kind === "y" && !t.purchasedRecently)
+            .filter(t => normalizeBuildingKind(t.kind) === 52 && !t.purchasedRecently)
             .reduce((acc, r) => {
                 const busy = r.busy;
                 acc.active += (!busy && !(r.position?.startsWith(uc)) ? r.size : 0);
@@ -34,7 +35,7 @@ installRegionDataCapture();
             }, { active: 0, slots: 0 });
 
         const bankResult = buildings
-            .filter(t => t.kind === "n" && !t.purchasedRecently)
+            .filter(t => normalizeBuildingKind(t.kind) === 14 && !t.purchasedRecently)
             .reduce((acc, r) => {
                 const busy = r.busy;
                 acc.active += (!busy && !(r.position?.startsWith(uc)) ? r.size : 0);

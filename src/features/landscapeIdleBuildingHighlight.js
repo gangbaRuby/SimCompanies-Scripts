@@ -1,7 +1,8 @@
+import { normalizeBuildingKind } from '../constants/buildingMap.js';
 import { getRealmIdFromLink } from '../core/storage.js';
 
     const LandscapeIdleBuildingHighlight = (function () {
-        const EXCLUDED_KINDS = ['n', 'y', '3', '4', '5'];
+        const EXCLUDED_KINDS = [14, 52, 23, 24, 25];
 
         // 获取当前领域的建筑数据
         function getBuildingsData() {
@@ -22,9 +23,11 @@ import { getRealmIdFromLink } from '../core/storage.js';
             if (!/\/landscape\/?$/.test(location.href)) return;
             // 检查功能开关
             if (typeof window.isPageModuleEnabled === 'function' && !window.isPageModuleEnabled('landscapeHighlight')) {
+                clearHighlights();
                 return;
             }
 
+            clearHighlights();
             const excludedKinds = EXCLUDED_KINDS;
             const buildingsData = getBuildingsData();
             const links = document.querySelectorAll('a[href*="/b/"]');
@@ -37,10 +40,10 @@ import { getRealmIdFromLink } from '../core/storage.js';
                 let buildingKind = null;
                 let kindSource = '';
 
-                // 1. 尝试从 class 中提取 test-building-X（支持字母数字）
-                const classMatch = link.className.match(/test-building-([A-Za-z0-9])/);
+                // 1. DOM 使用当前数字 ID，必须完整读取多位数字并限制 class 边界。
+                const classMatch = link.className.match(/(?:^|\s)test-building-([0-9]+)(?=\s|$)/);
                 if (classMatch) {
-                    buildingKind = classMatch[1];
+                    buildingKind = Number(classMatch[1]);
                     kindSource = 'class';
                 } else {
                     // 2. 从 href 提取建筑 ID，到 buildingsData 中查找 kind
@@ -49,7 +52,7 @@ import { getRealmIdFromLink } from '../core/storage.js';
                         const buildingId = parseInt(hrefMatch[1], 10);
                         const bData = buildingsData.find(b => b.id === buildingId);
                         if (bData) {
-                            buildingKind = bData.kind;
+                            buildingKind = normalizeBuildingKind(bData.kind);
                             kindSource = 'data';
                         }
                     }
@@ -59,7 +62,7 @@ import { getRealmIdFromLink } from '../core/storage.js';
                     return;
                 }
 
-                // 检查是否在排除列表中（严格区分大小写）
+                // 银行、学院和休闲建筑不做空闲高亮。
                 const isExcluded = excludedKinds.includes(buildingKind);
                 if (isExcluded) return;
 

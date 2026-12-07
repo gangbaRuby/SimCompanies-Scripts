@@ -1,5 +1,5 @@
 import { resourceIdNameMap } from '../constants/resourceMap.js';
-import { getBuildingName } from '../constants/buildingMap.js';
+import { getBuildingName, normalizeBuildingKind } from '../constants/buildingMap.js';
 import { DM } from '../utils/ui.js';
 import { registerExportInfo } from '../core/exportInfo.js';
 
@@ -147,7 +147,7 @@ registerExportInfo({
         const assets = parseAssetMap(raw);
         const resources = [];
         const seenResources = new Set();
-        const resourceRe = /\bdbLetter:\s*(\d+),[\s\S]{0,2500}?image:\s*"images\/resources\/([^"]+)"/g;
+        const resourceRe = /\bdbLetter:\s*(\d+),(?:(?!\bdbLetter:)[\s\S]){0,2500}?image:\s*"images\/resources\/([^"]+)"/g;
         let match;
         while ((match = resourceRe.exec(raw)) !== null) {
             const id = Number(match[1]);
@@ -163,18 +163,19 @@ registerExportInfo({
 
         const buildings = [];
         const seenBuildings = new Set();
-        const buildingRe = /\bdbLetter:\s*"([A-Za-z0-9])",[\s\S]{0,4000}?levelImages:\s*\[\s*\{\s*level:\s*\d+,\s*image:\s*"([^"]+)"/g;
+        const buildingRe = /\bdbLetter:\s*(?:"([A-Za-z0-9])"|([0-9]+)),(?:(?!\bdbLetter:)[\s\S]){0,4000}?levelImages:\s*\[\s*\{\s*level:\s*\d+,\s*image:\s*"([^"]+)"/g;
         while ((match = buildingRe.exec(raw)) !== null) {
-            const file = match[2];
-            if (!file.startsWith('images/buildings/') || seenBuildings.has(match[1])) continue;
-            seenBuildings.add(match[1]);
+            const id = normalizeBuildingKind(match[1] ?? Number(match[2]));
+            const file = match[3];
+            if (id === null || !file.startsWith('images/buildings/') || seenBuildings.has(id)) continue;
+            seenBuildings.add(id);
             buildings.push({
-                code: `:bd-${match[1]}:`,
-                name: getBuildingName(match[1], ''),
+                code: `:bd-${id}:`,
+                name: getBuildingName(id, ''),
                 image: resolveAssetUrl(assets, file),
             });
         }
-        buildings.sort((a, b) => a.code.localeCompare(b.code));
+        buildings.sort((a, b) => Number(a.code.slice(4, -1)) - Number(b.code.slice(4, -1)));
 
         const eggs = [];
         const eggRe = /id:\s*"([A-Z0-9_]+)",\s*rarity:\s*"[A-Z]+",\s*image:\s*"([^"]+)"/g;
@@ -294,7 +295,14 @@ registerExportInfo({
     function getRecentCodes() {
         try {
             const raw = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
-            return Array.isArray(raw) ? raw.filter(code => typeof code === 'string') : [];
+            const legacy = Array.isArray(raw);
+            const codes = legacy ? raw : raw?.version === 2 && Array.isArray(raw.codes) ? raw.codes : [];
+            return [...new Set(codes.filter(code => typeof code === 'string').map(code => {
+                if (!legacy || !code.startsWith(':bd-')) return code;
+                const match = code.match(/^:bd-([A-Za-z0-9]):$/);
+                const id = match ? normalizeBuildingKind(match[1]) : null;
+                return id === null ? null : `:bd-${id}:`;
+            }).filter(Boolean))].slice(0, RECENT_MAX);
         } catch (e) {
             return [];
         }
@@ -305,7 +313,7 @@ registerExportInfo({
         list.unshift(code);
         if (list.length > RECENT_MAX) list.length = RECENT_MAX;
         try {
-            localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+            localStorage.setItem(RECENT_KEY, JSON.stringify({ version: 2, codes: list }));
         } catch (e) { /* ignore */ }
     }
 

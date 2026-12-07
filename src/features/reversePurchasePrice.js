@@ -1,3 +1,4 @@
+import { getBuildingName } from '../constants/buildingMap.js';
 import { state } from '../core/state.js';
 import { getRealmIdFromLink, getScopedKey } from '../core/storage.js';
 import { registerExportInfo } from '../core/exportInfo.js';
@@ -12,18 +13,6 @@ const PRICE_LOWER_LIMIT = 0.01;
 const PRICE_UPPER_LIMIT = 10;
 const QUALITY_IDS = Array.from({ length: 13 }, (_, index) => index);
 const CHAT_QUALITY_COLUMN_LIMIT = 5;
-const STORE_NAMES = {
-    '2': '车行',
-    G: '生鲜商店',
-    A: '加油站',
-    C: '电子产品商店',
-    H: '时装商店',
-    d: '五金商店',
-    t: '万圣节集市',
-    z: '沙滩集市',
-    I: '春季集市',
-    u: 'Xmas市场'
-};
 const CALCULATION_REASON_LABELS = {
     'missing-price-data': '缺少平均价或饱和度',
     'missing-store': '缺少商店归属',
@@ -161,7 +150,7 @@ const ReversePurchasePrice = (function () {
                 resourceIds.sort((a, b) => a - b);
                 return {
                     storeKind,
-                    storeName: STORE_NAMES[storeKind] || `商店 ${storeKind}`,
+                    storeName: getBuildingName(storeKind, `商店 ${storeKind}`),
                     resourceIds
                 };
             })

@@ -1,4 +1,4 @@
-import { constantsData, CONSTANTS_SCHEMA_VERSION } from './constantsData.js';
+import { constantsData, CONSTANTS_SCHEMA_VERSION, normalizeConstantsBuildingIds } from './constantsData.js';
 import { RegionData } from './regionData.js';
 import { Storage } from './dataStorage.js';
 
@@ -12,7 +12,16 @@ export const ConstantsAutoUpdater = (() => {
 
         try {
             const data = JSON.parse(dataStr);
-            if (data.sourceSchema !== CONSTANTS_SCHEMA_VERSION) return true;
+            if (data.sourceSchema !== CONSTANTS_SCHEMA_VERSION) {
+                // 在首轮异步更新前统一旧建筑字段；已被旧解析器写坏的缓存不再参与计算。
+                try {
+                    if (data.sourceSchema !== 'split-bundle-v1') throw new Error('旧缓存来源不完整');
+                    Storage.save('constants', normalizeConstantsBuildingIds(data));
+                } catch {
+                    localStorage.removeItem(STORAGE_KEY);
+                }
+                return true;
+            }
             const lastTime = new Date(data.timestamp).getTime();
             const now = Date.now();
             return now - lastTime > ONE_HOUR;
