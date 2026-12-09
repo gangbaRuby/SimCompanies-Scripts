@@ -18,6 +18,7 @@ export const executiveCustomButton = (function () {
 
         const ACADEMY_BUCKETS = [0, 5, 10, 15, 20];
         const DIRECT_POINT_KEYS = ['coo', 'cfo', 'cmo', 'cto'];
+        const RESTAURANT_RATING_PER_CMO_POINT = 0.009;
 
         let executiveSettings = {
             calculationMode: 'detailed',
@@ -329,9 +330,11 @@ export const executiveCustomButton = (function () {
             const changeSalesText = '+' + Math.floor(effCmo / 3) + '%';
             const finalSalesText = (baseSalesVal + Math.floor(effCmo / 3)).toFixed(1) + '%';
 
-            const baseRestaurantText = '+' + (baseSalesVal * 0.02).toFixed(2);
-            const changeRestaurantText = '+' + (effCmo * 0.01).toFixed(3);
-            const finalRestaurantText = '+' + ((baseSalesVal * 0.02) + (effCmo * 0.01)).toFixed(3);
+            const baseRestaurantValue = baseSalesVal * 0.02;
+            const changeRestaurantValue = effCmo * RESTAURANT_RATING_PER_CMO_POINT;
+            const baseRestaurantText = '+' + baseRestaurantValue.toFixed(2);
+            const changeRestaurantText = '+' + changeRestaurantValue.toFixed(3);
+            const finalRestaurantText = '+' + (baseRestaurantValue + changeRestaurantValue).toFixed(3);
 
             const basePatentText = '6.25%';
             const changePatentText = '+' + (effCto * 0.0625).toFixed(2) + '%';
@@ -372,9 +375,9 @@ export const executiveCustomButton = (function () {
                     <strong>餐馆评级计算详情：</strong><br>
                     1. <strong>基础评级</strong>：基础销售速度 * 0.02<br>
                     2. <strong>高管加成</strong>：${pointSource(rawCmo, effCmo)}。<br>
-                    3. <strong>计算公式</strong>：每 1 点有效 CMO 增加 0.01 餐馆评级。<br>
-                       <code>${effCmo} &times; 0.01 = +${(effCmo * 0.01).toFixed(2)}</code> 评级提升。<br>
-                    4. <strong>最终结果</strong>：<code>${baseRestaurantText} + ${(effCmo * 0.01).toFixed(2)} = ${finalRestaurantText}</code>。
+                    3. <strong>计算公式</strong>：每 1 点有效 CMO 增加 ${RESTAURANT_RATING_PER_CMO_POINT} 餐馆评级。<br>
+                       <code>${effCmo} &times; ${RESTAURANT_RATING_PER_CMO_POINT} = +${changeRestaurantValue.toFixed(3)}</code> 评级提升。<br>
+                    4. <strong>最终结果</strong>：<code>${baseRestaurantText} + ${changeRestaurantValue.toFixed(3)} = ${finalRestaurantText}</code>。
                 `,
                 patent: `
                     <strong>专利转化概率计算详情：</strong><br>
@@ -701,7 +704,7 @@ export const executiveCustomButton = (function () {
         function formatMetrics(effCoo, effCmo, effCto) {
             const base = readBaseNumbers();
             const adminPct = base.baseAdminVal * (1 - effCoo / 100) * 100;
-            const restaurant = base.baseSalesVal * 0.02 + effCmo * 0.01;
+            const restaurant = base.baseSalesVal * 0.02 + effCmo * RESTAURANT_RATING_PER_CMO_POINT;
             const salesPct = base.baseSalesVal + Math.floor(effCmo / 3);
             const researchPct = effCto * 2;
             return {
