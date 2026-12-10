@@ -1197,7 +1197,7 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
                 { type: 'toggle', key: 'executiveHistory', label: '显示高管培训记录' },
                 { type: 'toggle', key: 'formerExecEnhance', label: '前任高管更多信息' },
                 { type: 'toggle', key: 'outgoingMP', label: '出库合同MP-?%' },
-                { type: 'toggle', key: 'autoSelectBestMarketRow', label: '交易所自动选中高亮行', defaultEnabled: false },
+                { type: 'toggle', key: 'autoSelectBestMarketRow', label: '交易所自动选中高亮订单(测试中)', defaultEnabled: false },
                 { type: 'toggle', key: 'warehouseProfit', label: '仓库时利润计算' },
                 { type: 'toggle', key: 'chatAccessibility', label: '聊天室色弱辅助', defaultEnabled: false },
                 { type: 'toggle', key: 'chatBlock', label: '聊天室全局屏蔽', defaultEnabled: false, subContent: createChatBlockManageControls },

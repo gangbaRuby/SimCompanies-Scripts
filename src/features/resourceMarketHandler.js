@@ -23,18 +23,202 @@ const MESSAGE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 512 512" styl
         let currentResourceId = null;
         let currentRealmId = null;
         let rowIdCounter = 0;
-        const pendingRows = new Map(); // rowId -> <tr> element
+        const pendingRows = new Map(); // rowId -> { row, signature }
         let summaryDisplay = null; // 用于展示2400h模拟结果的绿色面板
         let calcTimer = null; // 用于限流
         let _autoSelectTimer = null; // 自动选中最佳订单行的定时器
-        let _pendingAutoSelect = null; // { targetQuality, startTime } 品质切换后等待API数据刷新再选中
-        let _pendingAutoSelectPollTimer = null; // 等待API返回的轮询定时器
+        let _pendingAutoSelect = null; // { targetQuality, startTime } 品质切换后等待当前订单计算完成再选中
+        let _pendingAutoSelectPollTimer = null; // 等待当前列表就绪的轮询定时器
         let _globalObserver = null; // 全局 MutationObserver（跨 init 调用复用防泄漏）
         let _tableObserver = null; // 表格行变化 MutationObserver
         let _messageIconObserver = null; // 私信图标注入 MutationObserver
         let _quantityCheckInterval = null; // 数量输入框脏检查定时器ID
         let _formClickHandler = null; // 表单按钮点击处理函数引用
         let _initDone = false; // 标记是否已成功初始化，避免 observer 反复执行 tryInit
+        let _activeTbody = null;
+        let _activeForm = null;
+        let _quantityInput = null;
+        let _inputForm = null;
+        let _domRefreshFrame = null;
+        let _rowRefreshFrame = null;
+        let _messageIconFrame = null;
+        let _formClickTimer = null;
+        let _qualitySelectTimer = null;
+        let _scrollTimer = null;
+        let _dataRetryTimer = null;
+        let _calculationSignature = null;
+        // 留下尚未核实的购买凭据。SPA 返回同一商品可能仍展示旧缓存，切页时只停用页面任务。
+        const pendingTakes = new Set();
+        let _pageGeneration = 0;
+        let _staleAutoSelection = null; // 旧列表重选的数量只在同一订单簿内有效，迟到更新时撤销。
+        let _lastAutoSelectedSignature = null;
+        let _autoSelectedProfit = null; // 非空表示当前选择仍由插件管理，可替换成更高利润订单
+
+        function isCurrentMarketPage() {
+            const match = location.pathname.match(/\/market\/resource\/(\d+)\/?$/);
+            return !!match && match[1] === String(currentResourceId);
+        }
+
+        function isMarketProfitEnabled() {
+            return typeof window.isPageModuleEnabled !== 'function' || window.isPageModuleEnabled('marketProfit');
+        }
+
+        function isAutoSelectEnabled() {
+            try {
+                const config = JSON.parse(localStorage.getItem('SC_PageActions_Settings') || '{}');
+                return config['autoSelectBestMarketRow'] === true;
+            } catch {
+                return false;
+            }
+        }
+
+        function getRowSignature(row) {
+            return JSON.stringify([currentResourceId, currentRealmId, _calculationSignature, row.getAttribute('aria-label')]);
+        }
+
+        function currentTakes() {
+            const takes = [];
+            for (const take of pendingTakes) {
+                if (take.resourceId !== currentResourceId) continue;
+                // 同页重建表格时领域链接可能暂缺，首次读到后固定归属。
+                if (take.realmId == null) take.realmId = currentRealmId;
+                if (currentRealmId == null || take.realmId === currentRealmId) takes.push(take);
+            }
+            return takes;
+        }
+
+        function committedMarketProps(element, matches) {
+            const key = Object.keys(element).find(k => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
+            const host = key && element[key];
+            for (const start of [host, host?.alternate]) {
+                let props = null;
+                for (let node = start; node; node = node.return) {
+                    if (!props && matches(node.memoizedProps)) props = node.memoizedProps;
+                    if (!node.return && node.stateNode?.current === node && props) return props;
+                }
+            }
+            return null;
+        }
+
+        // resourceData 不受品质筛选和表格行数限制；ordersToConsider 始终是购买顺序，手机倒序仅用于显示。
+        function readMarketBook() {
+            const tables = _activeTbody?.isConnected ? [_activeTbody] : document.querySelectorAll('tbody');
+            for (const table of tables) {
+                const book = committedMarketProps(table, props => props?.resourceConstant?.dbLetter === Number(currentResourceId) &&
+                    Array.isArray(props.resourceData) && Array.isArray(props.ordersToConsider));
+                if (book) return book;
+            }
+            return null;
+        }
+
+        function getMarketBookSignature(book) {
+            if (!book || book.resourceData.some(order => !Number.isSafeInteger(order?.id) ||
+                !Number.isFinite(order.price) || !Number.isSafeInteger(order.quality ?? 0) ||
+                !Number.isSafeInteger(order.quantity) || !Number.isSafeInteger(order.quantityConsideringDecay))) return null;
+            return JSON.stringify(book.resourceData.map(order => [order.id, order.price, order.quality ?? 0,
+                order.quantity, order.quantityConsideringDecay]));
+        }
+
+        function abandonStaleRetry() {
+            _staleAutoSelection = null;
+            for (const take of currentTakes()) {
+                take.retryAllowed = false;
+                take.manual = true;
+            }
+        }
+
+        // 同时重置游戏的数量、金额和高亮；只撤销插件仍持有的数量，不改玩家后来输入的值。
+        function clearOwnedQuantity(book, quantity) {
+            const input = document.querySelector('input[name="quantity"]');
+            if (!input || quantity <= 0 || book?.quantity !== quantity || Number(input.value) !== quantity ||
+                typeof book.onOrderSelected !== 'function') return false;
+            book.onOrderSelected(0, 0, undefined, 0, {});
+            return true;
+        }
+
+        function reconcileStaleSelection() {
+            const selected = _staleAutoSelection;
+            if (!selected) return false;
+            const book = readMarketBook();
+            if (!book) return true;
+            if (getMarketBookSignature(book) === selected.bookSignature &&
+                book.limitQuality === selected.quality && _activeForm === selected.form) return false;
+            _staleAutoSelection = null;
+            selected.take.retryAllowed = false;
+            cancelAutoSelection();
+            if (_activeForm === selected.form) clearOwnedQuantity(book, selected.quantity);
+            return true;
+        }
+
+        function getStaleRetryTake(takes, book) {
+            const take = takes.length === 1 && takes[0];
+            return take?.retryAllowed && !take.retryUsed && take.remainder === 0 && take.formSettled &&
+                Date.now() >= take.retryAt && take.bookSignature === getMarketBookSignature(book) &&
+                typeof book?.onOrderSelected === 'function' && rowsMatchMarketBook(book) ? take : null;
+        }
+
+        function rowsMatchMarketBook(book) {
+            if (!_activeTbody?.isConnected) return false;
+            const orders = new Map(book.ordersToConsider.map(order => [order?.id, order]));
+            for (const row of _activeTbody.querySelectorAll('tr[aria-label]')) {
+                if (row.offsetParent === null) continue;
+                const props = committedMarketProps(row, props => props?.order?.id != null);
+                const order = orders.get(props?.order.id);
+                const shown = extractNumbersFromAriaLabel(row.getAttribute('aria-label'));
+                // 行点击按 ID 累计扫单。旧行或旧数量仍在屏幕上时，不把购买框交给它。
+                if (!order || !shown || shown.quantity !== order.quantityConsideringDecay ||
+                    shown.quality !== (order.quality ?? 0) || !Number.isFinite(order.price) ||
+                    Math.abs(shown.price - order.price) > 0.0005) return false;
+            }
+            return true;
+        }
+
+        function hasPendingTakeRows(takes = currentTakes(), checkDisplayed = false) {
+            if (!takes.length) return false;
+            if (takes.some(take => (!take.fills && !take.refreshing) || take.realmId !== currentRealmId)) return true;
+            const book = readMarketBook();
+            const input = document.querySelector('input[name="quantity"]');
+            if (!book || !input || book.limitQuality !== getSelectedQuality() ||
+                !Number.isSafeInteger(book.quantity) || book.quantity !== Number(input.value)) return true;
+
+            const bookSignature = getMarketBookSignature(book);
+            for (const take of takes) {
+                if (take.bookSignature !== bookSignature) take.retryAllowed = false;
+                if (book.quantity === take.remainder) take.formSettled = true;
+            }
+            if (book.quantity !== 0 || takes.some(take => !take.formSettled ||
+                (take.refreshing && take.bookSignature === bookSignature))) return true;
+
+            const limits = new Map();
+            for (const take of takes) {
+                for (const {id, quantity, available, bought} of take.fills || []) {
+                    // 手动连续买同一卖单时，两次成交不能共用一次扣量作为证明。
+                    const prior = limits.get(id);
+                    limits.set(id, {
+                        raw: Math.min(quantity, prior?.raw ?? quantity) - bought,
+                        left: Math.min(available, prior?.left ?? available) - bought
+                    });
+                }
+            }
+            for (const order of book.resourceData) {
+                if (!Number.isSafeInteger(order?.id)) return true;
+                const limit = limits.get(order.id);
+                if (limit && (!Number.isSafeInteger(order.quantity) || !Number.isSafeInteger(order.quantityConsideringDecay) ||
+                    order.quantity > limit.raw || order.quantityConsideringDecay > limit.left)) {
+                    return !getStaleRetryTake(takes, book);
+                }
+            }
+            return checkDisplayed && !rowsMatchMarketBook(book);
+        }
+
+        // 基础/领域缓存可能正在异步重建，只在缺数据时重试，不主动请求市场。
+        function scheduleDataRetry(retry) {
+            if (_dataRetryTimer !== null) return;
+            _dataRetryTimer = setTimeout(() => {
+                _dataRetryTimer = null;
+                if (isCurrentMarketPage() && isMarketProfitEnabled()) retry();
+            }, 500);
+        }
 
         function readConstantsData() {
             try {
@@ -281,24 +465,35 @@ const MESSAGE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 512 512" styl
                 clearInterval(_quantityCheckInterval);
                 _quantityCheckInterval = null;
             }
-            const oldInput = document.querySelector('input[name="quantity"]');
-            if (oldInput) {
-                oldInput.removeAttribute('data-calc-listener');
+            if (_quantityInput) {
+                _quantityInput.removeEventListener('input', debouncedUpdate);
+                _quantityInput.removeAttribute('data-calc-listener');
             }
-            // 表单点击监听器由 init 统一管理，每次 init 会重新绑定
+            if (_inputForm && _formClickHandler) {
+                _inputForm.removeEventListener('click', _formClickHandler);
+            }
+            document.removeEventListener('click', onManualOrderSelection, true);
+            document.removeEventListener('keydown', onManualOrderSelection, true);
+            clearTimeout(_formClickTimer);
+            _formClickTimer = null;
+            _quantityInput = null;
+            _inputForm = null;
+            _formClickHandler = null;
         }
 
         // 专门用于监听顶部输入框
         function attachInputListener() {
             const input = document.querySelector('input[name="quantity"]');
 
-            if (input && !input.hasAttribute('data-calc-listener')) {
+            if (input && input !== _quantityInput) {
+                cleanupInputListeners();
+                _quantityInput = input;
                 input.setAttribute('data-calc-listener', 'true');
 
                 // 1. 保留原有的手动输入监听
-                input.addEventListener('input', () => {
-                    requestAnimationFrame(updateGlobalSimulation);
-                });
+                input.addEventListener('input', debouncedUpdate);
+                document.addEventListener('click', onManualOrderSelection, true);
+                document.addEventListener('keydown', onManualOrderSelection, true);
 
                 // 2. 针对“自动填入”：使用定时器进行“脏检查”
                 // 每 500ms 检查一次输入框的值是否变化
@@ -307,6 +502,10 @@ const MESSAGE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 512 512" styl
                     if (input.value !== lastValue) {
                         lastValue = input.value;
                         updateGlobalSimulation();
+                    } else if (pendingTakes.size && !_pendingAutoSelect && _autoSelectTimer === null &&
+                        currentTakes().length && isAutoSelectEnabled()) {
+                        // 未展示的卖单和 React 表单可能稍后提交，而可见行与输入文字都没有变化。
+                        scheduleAutoSelection();
                     }
                 }, 500);
 
@@ -314,14 +513,15 @@ const MESSAGE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 512 512" styl
                 // 游戏中的按钮通常在 input 的父级或兄弟级
                 const parentForm = input.closest('form');
                 if (parentForm) {
-                    // 先移除旧的监听器（通过标记清理）
-                    if (_formClickHandler) {
-                        parentForm.removeEventListener('click', _formClickHandler);
-                    }
+                    _inputForm = parentForm;
                     _formClickHandler = (e) => {
                         // 如果点击了按钮，延迟一会等待值更新后执行计算
-                        if (e.target.tagName === 'BUTTON') {
-                            setTimeout(updateGlobalSimulation, 50);
+                        const button = e.target.closest?.('button');
+                        if (button) {
+                            if (e.isTrusted && button.type !== 'submit') abandonStaleRetry();
+                            if (e.isTrusted && button.id !== 'quality-selection') cancelAutoSelection();
+                            clearTimeout(_formClickTimer);
+                            _formClickTimer = setTimeout(updateGlobalSimulation, 50);
                         }
                     };
                     parentForm.addEventListener('click', _formClickHandler);
@@ -340,147 +540,238 @@ const MESSAGE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 512 512" styl
             return `${h}h ${m}m`;
         }
 
-        function debouncedUpdate() {
+        function cancelAutoSelection() {
+            clearTimeout(_autoSelectTimer);
+            clearTimeout(_qualitySelectTimer);
+            clearTimeout(_pendingAutoSelectPollTimer);
+            _autoSelectTimer = _qualitySelectTimer = _pendingAutoSelectPollTimer = null;
+            _pendingAutoSelect = null;
+            _lastAutoSelectedSignature = null;
+            _autoSelectedProfit = null;
+        }
+
+        function onManualOrderSelection(event) {
+            if (!event.isTrusted) return;
+            const row = event.target.closest?.('tr[aria-label]');
+            if (row?.closest('tbody') === _activeTbody) {
+                abandonStaleRetry();
+                cancelAutoSelection();
+            }
+        }
+
+        function debouncedUpdate(event) {
+            if (event?.isTrusted) {
+                abandonStaleRetry();
+                // 玩家亲自改写数量后，仍核实卖单，但不再等待已被手动替换的剩余数量。
+                for (const take of currentTakes()) if (take.fills) take.formSettled = true;
+                cancelAutoSelection();
+            }
             if (calcTimer) cancelAnimationFrame(calcTimer);
             calcTimer = requestAnimationFrame(() => {
+                calcTimer = null;
                 updateGlobalSimulation();
             });
         }
 
+        // 当前所有可见订单就绪后再比较，避免先完成的一部分结果抢先选中。
+        function findReadyBestRow(minimumQuality) {
+            if (!_activeTbody?.isConnected) return null;
+            const rows = [..._activeTbody.querySelectorAll('tr[aria-label]')].filter(row => row.offsetParent !== null);
+            let bestRow = null, bestProfit = 0;
+            for (const row of rows) {
+                const data = extractNumbersFromAriaLabel(row.getAttribute('aria-label'));
+                if (!data || data.quality < minimumQuality || !row.__profitData ||
+                    row.__scMarketSignature !== getRowSignature(row) || pendingRows.has(row.__scMarketPendingId)) return null;
+                if (row.__profitData.profit > bestProfit) {
+                    bestProfit = row.__profitData.profit;
+                    bestRow = row;
+                }
+            }
+            return bestRow;
+        }
+
+        function getSelectedQuality() {
+            const text = document.getElementById('quality-selection')?.querySelector('span')?.textContent?.trim() || '';
+            return parseInt(text, 10);
+        }
+
+        function canAutoSelectRow(row) {
+            const quantity = parseFloat(document.querySelector('input[name="quantity"]')?.value) || 0;
+            return row && (quantity <= 0 || _autoSelectedProfit !== null) &&
+                getRowSignature(row) !== _lastAutoSelectedSignature &&
+                (_autoSelectedProfit === null || row.__profitData.profit > _autoSelectedProfit);
+        }
+
+        function scheduleAutoSelection() {
+            clearTimeout(_autoSelectTimer);
+            _autoSelectTimer = null;
+            if (!isAutoSelectEnabled()) {
+                abandonStaleRetry();
+                cancelAutoSelection();
+                return;
+            }
+            if (reconcileStaleSelection()) return;
+            if (_pendingAutoSelect) return;
+            const quality = getSelectedQuality();
+            if (!Number.isFinite(quality)) return;
+            const takes = currentTakes();
+            if (hasPendingTakeRows(takes)) return;
+            if (quality > 0 && takes.some(take => take.reviewAll)) {
+                beginQualitySelection(0);
+                return;
+            }
+            const bestRow = findReadyBestRow(quality);
+            if (canAutoSelectRow(bestRow)) {
+                _autoSelectTimer = setTimeout(() => {
+                    _autoSelectTimer = null;
+                    if (_pendingAutoSelect) return;
+                    const currentQuality = getSelectedQuality();
+                    if (!Number.isFinite(currentQuality)) return;
+                    const currentBest = findReadyBestRow(currentQuality);
+                    if (canAutoSelectRow(currentBest)) autoSelectBestRow(currentBest);
+                }, 600);
+            }
+        }
+
+        function beginQualitySelection(targetQuality) {
+            if (_pendingAutoSelect?.targetQuality === targetQuality) return;
+            const pending = { targetQuality, startTime: Date.now() };
+            _pendingAutoSelect = pending;
+            clearTimeout(_qualitySelectTimer);
+            let openedButton = null;
+            const trySelectQuality = () => {
+                if (_pendingAutoSelect !== pending) return;
+                if (!isCurrentMarketPage() || !isMarketProfitEnabled() || !isAutoSelectEnabled() ||
+                    Date.now() - pending.startTime > 20000) {
+                    _pendingAutoSelect = null;
+                    return;
+                }
+                const button = document.getElementById('quality-selection');
+                if (button && button !== openedButton) {
+                    if (getSelectedQuality() === targetQuality) {
+                        _startPendingAutoSelectPoll();
+                        return;
+                    }
+                    openedButton = button;
+                    if (button.getAttribute('aria-expanded') !== 'true') button.click();
+                } else if (button) {
+                    const items = button.parentElement?.querySelectorAll('.dropdown-menu li a') ?? [];
+                    for (const item of items) {
+                        const label = item.textContent?.trim();
+                        if (!label) continue;
+                        const quality = Number(label);
+                        // 游戏从品质 0 开始列选项，只有首项「全部」会翻译成文字。
+                        const isAll = item === items[0] && Number.isNaN(quality);
+                        if (quality === targetQuality || (targetQuality === 0 && isAll)) {
+                            item.click();
+                            _pendingAutoSelectPollTimer = setTimeout(_startPendingAutoSelectPoll, 300);
+                            return;
+                        }
+                    }
+                }
+                _qualitySelectTimer = setTimeout(trySelectQuality, 100);
+            };
+            trySelectQuality();
+        }
+
         // 自动选中最佳利润行：先匹配品质，再点击行
-        // 品质不同时切换品质，然后持续监听市场API返回，数据就绪后由 updateGlobalSimulation 完成选中
+        // 品质不同时切换品质，等待当前列表筛选及利润计算完成，不要求游戏重新请求市场。
         function autoSelectBestRow(bestRow) {
+            const takes = currentTakes();
+            if (reconcileStaleSelection()) return;
+            if (!isCurrentMarketPage() || !isMarketProfitEnabled() || !isAutoSelectEnabled() ||
+                !bestRow.isConnected || bestRow.closest('tbody') !== _activeTbody ||
+                !bestRow.__profitData || bestRow.__scMarketSignature !== getRowSignature(bestRow) ||
+                hasPendingTakeRows(takes, true)) return;
+            if (!canAutoSelectRow(bestRow)) return;
             const labelData = extractNumbersFromAriaLabel(bestRow.getAttribute('aria-label'));
             if (!labelData) return;
             const targetQuality = labelData.quality;
 
-            const qBtn = document.getElementById('quality-selection');
-            if (!qBtn) return;
-
-            const currentSpan = qBtn.querySelector('span');
-            const currentQuality = currentSpan ? parseInt(currentSpan.textContent?.trim()) : NaN;
+            const currentQuality = getSelectedQuality();
             if (isNaN(currentQuality)) return;
+            if (takes.some(take => take.reviewAll)) {
+                if (currentQuality !== 0) {
+                    beginQualitySelection(0);
+                    return;
+                }
+                for (const take of takes) take.reviewAll = false;
+            }
 
             if (currentQuality !== targetQuality) {
-                qBtn.click();
-                setTimeout(() => {
-                    const dropdownMenu = qBtn.parentElement?.querySelector('.dropdown-menu');
-                    if (!dropdownMenu) return;
-                    const items = dropdownMenu.querySelectorAll('li a');
-                    for (const item of items) {
-                        const txt = item.textContent?.trim();
-                        if (txt === '全部') continue;
-                        const q = parseInt(txt);
-                        if (q === targetQuality) {
-                            item.click();
-                            // 记录切换前两个market缓存键的最新时间戳（all和非all）
-                            const keys = [`market_all_${currentRealmId}_${currentResourceId}`, `market_${currentRealmId}_${currentResourceId}`];
-                            let prevTs = 0;
-                            for (const k of keys) {
-                                try {
-                                    const raw = localStorage.getItem(k);
-                                    if (raw) { const p = JSON.parse(raw); if ((p.timestamp || 0) > prevTs) prevTs = p.timestamp || 0; }
-                                } catch (e) { }
-                            }
-                            _pendingAutoSelect = { targetQuality, startTime: Date.now(), prevTs };
-                            _startPendingAutoSelectPoll();
-                            return;
-                        }
-                    }
-                }, 100);
+                beginQualitySelection(targetQuality);
                 return;
             }
 
+            _lastAutoSelectedSignature = getRowSignature(bestRow);
+            _autoSelectedProfit = bestRow.__profitData.profit;
+            const book = readMarketBook();
+            const retryTake = getStaleRetryTake(takes, book);
+            if (retryTake) {
+                const rowProps = committedMarketProps(bestRow, props => props?.order?.id != null);
+                let quantity = 0;
+                const selectedIndex = book.ordersToConsider.findIndex(order => order.id === rowProps?.order.id);
+                if (selectedIndex < 0) return;
+                for (const order of book.ordersToConsider.slice(0, selectedIndex + 1)) quantity += order.quantityConsideringDecay;
+                retryTake.retryUsed = true;
+                _staleAutoSelection = { take: retryTake, bookSignature: getMarketBookSignature(book),
+                    quality: currentQuality, quantity, form: _activeForm };
+            }
+            // 等待菜单或延迟点击期间仍要重新核实，不能在第一次看见表格变化时丢掉凭据。
+            if (!retryTake) for (const take of takes) pendingTakes.delete(take);
             bestRow.focus();
             bestRow.click();
         }
 
-        // 持续监听当前产品市场API是否返回（检测localStorage中两个缓存键的时间戳变化）
-        // 数据就绪后直接查找最佳行并点击
+        // 同时支持新请求与游戏缓存直接渲染，列表未就绪时短暂重试。
         function _startPendingAutoSelectPoll() {
             if (_pendingAutoSelectPollTimer) clearTimeout(_pendingAutoSelectPollTimer);
+            _pendingAutoSelectPollTimer = null;
             if (!_pendingAutoSelect) return;
 
             const MAX_WAIT = 20000;
-            if (Date.now() - _pendingAutoSelect.startTime > MAX_WAIT) {
+            if (!isCurrentMarketPage() || !isMarketProfitEnabled() || !isAutoSelectEnabled() ||
+                Date.now() - _pendingAutoSelect.startTime > MAX_WAIT) {
                 _pendingAutoSelect = null;
                 return;
             }
 
-            // 检查quality-selection当前值是否已匹配目标品质
-            const qBtn = document.getElementById('quality-selection');
-            const currentSpan = qBtn?.querySelector('span');
-            const curQ = currentSpan ? parseInt(currentSpan.textContent?.trim()) : NaN;
-            if (curQ !== _pendingAutoSelect.targetQuality) {
-                _pendingAutoSelectPollTimer = setTimeout(_startPendingAutoSelectPoll, 300);
-                return;
-            }
-
-            // 检查两个缓存键是否有新数据
-            const keys = [`market_all_${currentRealmId}_${currentResourceId}`, `market_${currentRealmId}_${currentResourceId}`];
-            let newTs = 0;
-            for (const k of keys) {
-                try {
-                    const raw = localStorage.getItem(k);
-                    if (raw) { const p = JSON.parse(raw); if ((p.timestamp || 0) > newTs) newTs = p.timestamp || 0; }
-                } catch (e) { }
-            }
-
-            if (newTs > _pendingAutoSelect.prevTs) {
-                _pendingAutoSelectPollTimer = setTimeout(() => {
-                    _pendingAutoSelectPollTimer = null;
-                    _tryClickBestRow();
-                }, 800);
-                return;
-            }
-
-            _pendingAutoSelectPollTimer = setTimeout(_startPendingAutoSelectPoll, 500);
-        }
-
-        // 在 pending 状态下，查找当前页面中利润最高的行并点击
-        function _tryClickBestRow() {
-            if (!_pendingAutoSelect) return;
-            const tbody = findValidTbody();
-            if (!tbody) return;
-
-            let bestRow = null, bestProfit = -Infinity;
-            tbody.querySelectorAll('tr[data-profit-calculated]').forEach(row => {
-                if (row.offsetParent !== null && row.__profitData && row.__profitData.profit > bestProfit) {
-                    bestProfit = row.__profitData.profit;
-                    bestRow = row;
-                }
-            });
-
-            if (bestRow) {
-                const qBtn = document.getElementById('quality-selection');
-                const curSpan = qBtn?.querySelector('span');
-                const curQ = curSpan ? parseInt(curSpan.textContent?.trim()) : NaN;
-                if (curQ === _pendingAutoSelect.targetQuality) {
-                    _pendingAutoSelect = null;
-                    bestRow.focus();
-                    bestRow.click();
-                    return;
-                }
-            }
-
-            if (_pendingAutoSelect && Date.now() - _pendingAutoSelect.startTime < 20000) {
+            const pending = _pendingAutoSelect;
+            _tryClickBestRow();
+            if (_pendingAutoSelect === pending) {
                 _pendingAutoSelectPollTimer = setTimeout(_startPendingAutoSelectPoll, 500);
             }
         }
 
+        // 品质筛选是最低品质；等待低品质旧行移除、全部可见订单计算完成后再选。
+        function _tryClickBestRow() {
+            if (!_pendingAutoSelect) return;
+            const curQ = getSelectedQuality();
+            if (curQ !== _pendingAutoSelect.targetQuality) return;
+            if (hasPendingTakeRows()) return;
+            const bestRow = findReadyBestRow(_pendingAutoSelect.targetQuality);
+            if (bestRow) {
+                _pendingAutoSelect = null;
+                // 当前筛选是最低品质，重算后的最佳行可能需要再次提高筛选品质。
+                autoSelectBestRow(bestRow);
+            }
+        }
+
         function updateGlobalSimulation() {
+            if (!isCurrentMarketPage() || !isMarketProfitEnabled()) return;
             const tbody = findValidTbody();
-            if (!tbody || !summaryDisplay) return;
+            if (!summaryDisplay) return;
 
             // 1. 获取输入框的值
             const inputElement = document.querySelector('input[name="quantity"]');
             const userWantedQty = inputElement ? (parseFloat(inputElement.value) || 0) : 0;
             const isSimulationMode = userWantedQty > 0;
+            scheduleAutoSelection();
 
             // 2. 获取原始数据（先不筛选 >0，也不排序）
             // 我们只获取已经计算完成的行
             let rawRows = [];
-            tbody.querySelectorAll('tr[data-profit-calculated]').forEach(row => {
+            tbody?.querySelectorAll('tr[data-profit-calculated]').forEach(row => {
                 if (row.offsetParent !== null && row.__profitData) {
                     rawRows.push({
                         row: row,
@@ -493,6 +784,7 @@ const MESSAGE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 512 512" styl
             // 如果连一行数据都没有，显示空状态
             if (rawRows.length === 0) {
                 const simContent = document.getElementById('sc-sim-content');
+                if (simContent?.textContent === '暂无订单数据') return;
                 if (simContent) simContent.innerHTML = `<div style="color:${DM() ? '#888' : '#777'};font-size:12px;text-align:center;padding:8px;">暂无订单数据</div>`;
                 return;
             }
@@ -612,22 +904,6 @@ const MESSAGE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 512 512" styl
                     best.row.style.boxShadow = `inset 0 0 8px ${dG ? 'rgba(255, 193, 7, 0.35)' : 'rgba(184, 134, 11, 0.25)'}`;
                     best.row.style.backgroundColor = dG ? 'rgba(255, 193, 7, 0.07)' : 'rgba(184, 134, 11, 0.05)';
 
-                    // 自动选中最佳订单行（先匹配品质，再点击行）—— 受功能开关控制（默认关闭）
-                    const autoSelectEnabled = (() => {
-                        try {
-                            const cfg = JSON.parse(localStorage.getItem('SC_PageActions_Settings') || '{}');
-                            return cfg['autoSelectBestMarketRow'] === true;
-                        } catch (e) { return false; }
-                    })();
-                    if (autoSelectEnabled) {
-                        // 品质切换后有 pending 状态时：跳过正常自动选中，由轮询在数据就绪后完成
-                        if (_pendingAutoSelect) {
-                            // 不操作，等待 _startPendingAutoSelectPoll 检测到新数据后调用 _tryClickBestRow
-                        } else {
-                            clearTimeout(_autoSelectTimer);
-                            _autoSelectTimer = setTimeout(() => autoSelectBestRow(best.row), 600);
-                        }
-                    }
                 }
 
                 // 4. 读取建筑等级和运行时长设置（等级整数≥1，时长可小数）
@@ -733,73 +1009,87 @@ const MESSAGE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 512 512" styl
 
         profitWorker.onmessage = function (e) {
             const results = e.data;
-            if (!Array.isArray(results)) return;
+            if (!Array.isArray(results) || !isCurrentMarketPage() || !isMarketProfitEnabled()) return;
 
+            let hasCurrentResult = false;
             for (const item of results) {
                 const { rowId, maxProfit, selltime } = item;
-                const row = pendingRows.get(rowId);
-                if (!row) continue;
+                const pending = pendingRows.get(rowId);
+                if (!pending) continue;
                 pendingRows.delete(rowId);
+                const { row, signature } = pending;
+                if (!row.isConnected || row.closest('tbody') !== _activeTbody ||
+                    row.__scMarketPendingId !== rowId || getRowSignature(row) !== signature) continue;
+                delete row.__scMarketPendingId;
 
-                // --- 核心改动：把数值作为对象属性直接挂载到 DOM 元素上 ---
                 row.__profitData = { profit: maxProfit, time: selltime };
+                renderRowProfit(row, maxProfit, selltime);
+                hasCurrentResult = true;
+            }
 
-                const hours = Math.floor(selltime / 3600);
-                const minutes = Math.ceil((selltime % 3600) / 60);
-                const timeStr = `${hours > 0 ? `${hours}h ` : ''}${minutes}m`;
-                const profitStr = (maxProfit * 3600).toFixed(2);
+            // 旧任务全部失效时，不再唤起已清理的输入监听和模拟更新。
+            if (!hasCurrentResult) return;
+            attachInputListener();
+            scheduleSimUpdate();
+        };
 
-                if (!row.querySelector('td.auto-profit-info')) {
-                    const td = document.createElement('td');
-                    td.classList.add('auto-profit-info');
-                    const span = document.createElement('span');
-                    const d7s = DM();
-                    span.style.cssText = `display: inline-block; min-width: 30px; color: ${d7s ? 'white' : '#333'}; background: ${d7s ? '#555' : '#e0e0e0'}; border-radius: 2px; white-space: nowrap;`;
+        function renderRowProfit(row, maxProfit, selltime) {
+            const hours = Math.floor(selltime / 3600);
+            const minutes = Math.ceil((selltime % 3600) / 60);
+            const timeStr = `${hours > 0 ? `${hours}h ` : ''}${minutes}m`;
+            const profitStr = (maxProfit * 3600).toFixed(2);
 
-                    // 构建显示文案：窄屏用紧凑图标，-Infinity 显示"卖不了"
-                    const isNarrow = window.innerWidth <= 576;
-                    const isInfinity = !isFinite(maxProfit * 3600);
-                    const profitLabel = isInfinity ? '卖不了'
-                        : isNarrow ? (maxProfit >= 0 ? `💰${profitStr}` : `⚠️${profitStr}`)
-                            : (maxProfit >= 0 ? `时利润:${profitStr}` : `⚠️时利润:${profitStr}`);
-                    span.dataset.p = profitLabel;
-                    span.dataset.t = `用时:${timeStr}`;
-                    span.textContent = isShowingProfit ? span.dataset.p : span.dataset.t;
+            let td = row.querySelector('td.auto-profit-info');
+            if (!td) {
+                td = document.createElement('td');
+                td.classList.add('auto-profit-info');
+                row.appendChild(td);
+            }
+            let span = td.querySelector('span');
+            if (!span) {
+                span = document.createElement('span');
+                const d7s = DM();
+                span.style.cssText = `display: inline-block; min-width: 30px; color: ${d7s ? 'white' : '#333'}; background: ${d7s ? '#555' : '#e0e0e0'}; border-radius: 2px; white-space: nowrap;`;
 
-                    td.appendChild(span);
-                    row.appendChild(td);
+                td.appendChild(span);
 
-                    // 窄屏时收缩价格列宽度
-                    if (window.innerWidth <= 576) {
-                        const priceTd = td.previousElementSibling;
-                        if (priceTd) {
-                            const priceDiv = priceTd.querySelector('div');
-                            if (priceDiv) priceDiv.style.minWidth = '10px';
-                        }
-                    }
-
-                    allProfitSpans.add(span);
-                    // 定期清理 Set 中已脱离 DOM 的 span，防止内存泄漏
-                    if (allProfitSpans.size > 200) {
-                        for (const s of allProfitSpans) {
-                            if (!s.isConnected) allProfitSpans.delete(s);
-                        }
+                // 窄屏时收缩价格列宽度
+                if (window.innerWidth <= 576) {
+                    const priceTd = td.previousElementSibling;
+                    if (priceTd) {
+                        const priceDiv = priceTd.querySelector('div');
+                        if (priceDiv) priceDiv.style.minWidth = '10px';
                     }
                 }
             }
 
-            attachInputListener();
-            // 批量结果回来后，debounce 一次模拟更新
-            scheduleSimUpdate();
-        };
+            // 构建显示文案：窄屏用紧凑图标，-Infinity 显示"卖不了"
+            const isNarrow = window.innerWidth <= 576;
+            const isInfinity = !isFinite(maxProfit * 3600);
+            const profitLabel = isInfinity ? '卖不了'
+                : isNarrow ? (maxProfit >= 0 ? `💰${profitStr}` : `⚠️${profitStr}`)
+                    : (maxProfit >= 0 ? `时利润:${profitStr}` : `⚠️时利润:${profitStr}`);
+            span.dataset.p = profitLabel;
+            span.dataset.t = `用时:${timeStr}`;
+            const text = isShowingProfit ? span.dataset.p : span.dataset.t;
+            if (span.textContent !== text) span.textContent = text;
+
+            allProfitSpans.add(span);
+            // 定期清理 Set 中已脱离 DOM 的 span，防止内存泄漏
+            if (allProfitSpans.size > 200) {
+                for (const s of allProfitSpans) {
+                    if (!s.isConnected) allProfitSpans.delete(s);
+                }
+            }
+        }
 
         function findValidTbody() {
-            return [...document.querySelectorAll('tbody')].find(tbody => {
-                const firstRow = tbody.querySelector('tr');
-                return firstRow &&
-                    firstRow.children.length >= 4 &&
-                    firstRow.querySelector('td > div > div > a[href*="/company/"]');
-            });
+            return [...document.querySelectorAll('tbody')].find(tbody =>
+                [...tbody.querySelectorAll('tr[aria-label]')].some(row =>
+                    row.children.length >= 4 && row.querySelector('a[href*="/company/"]') &&
+                    extractNumbersFromAriaLabel(row.getAttribute('aria-label'))
+                )
+            ) || (_activeTbody?.isConnected ? _activeTbody : null);
         }
 
         function extractNumbersFromAriaLabel(label) {
@@ -821,8 +1111,7 @@ const MESSAGE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 512 512" styl
 
         function extractRealmIdOnce(tbody) {
             if (currentRealmId) return;
-            const row = tbody.querySelector('tr');
-            const link = row?.querySelector('a[href*="/company/"]');
+            const link = tbody.querySelector('a[href*="/company/"]');
             const match = link?.getAttribute('href')?.match(/\/company\/(\d+)\//);
             if (match) {
                 currentRealmId = match[1];
@@ -831,7 +1120,7 @@ const MESSAGE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 512 512" styl
 
         function injectMessageIcon(row) {
             if (row.hasAttribute('data-sc-message-added')) return;
-            const link = row.querySelector('td > div > div > a[href*="/company/"]');
+            const link = row.querySelector('td:first-child a[href*="/company/"]');
             if (!link || !link.parentElement) return;
 
             const nameEl = link.nextElementSibling?.querySelector('span')
@@ -863,6 +1152,8 @@ const MESSAGE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 512 512" styl
         };
 
         const stopMessageIconWatch = () => {
+            if (_messageIconFrame !== null) cancelAnimationFrame(_messageIconFrame);
+            _messageIconFrame = null;
             if (_messageIconObserver) {
                 _messageIconObserver.disconnect();
                 _messageIconObserver = null;
@@ -918,7 +1209,11 @@ const MESSAGE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 512 512" styl
 
             injectRows();
             _messageIconObserver = new MutationObserver(() => {
-                requestAnimationFrame(injectRows);
+                if (_messageIconFrame !== null) return;
+                _messageIconFrame = requestAnimationFrame(() => {
+                    _messageIconFrame = null;
+                    injectRows();
+                });
             });
             _messageIconObserver.observe(document.body, { childList: true, subtree: true });
         };
@@ -1003,43 +1298,90 @@ const MESSAGE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 512 512" styl
             };
         }
 
+        function clearRowProfit(row) {
+            pendingRows.delete(row.__scMarketPendingId);
+            delete row.__scMarketPendingId;
+            delete row.__scMarketSignature;
+            if (row.__profitData) {
+                row.style.outline = '';
+                row.style.outlineOffset = '';
+                row.style.boxShadow = '';
+                row.style.backgroundColor = '';
+            }
+            row.__profitData = null;
+            row.removeAttribute('data-profit-calculated');
+            row.querySelectorAll('td.auto-profit-info').forEach(td => {
+                td.querySelectorAll('span').forEach(span => allProfitSpans.delete(span));
+                td.remove();
+            });
+        }
+
         async function processNewRows(tbody, forceReset = false) {
+            if (!isCurrentMarketPage() || !isMarketProfitEnabled() ||
+                !tbody.isConnected || tbody !== _activeTbody) return;
+            reconcileStaleSelection();
             if (forceReset) {
-                tbody.querySelectorAll('tr[data-profit-calculated]').forEach(row => {
-                    row.removeAttribute('data-profit-calculated');
-                    row.__profitData = null;
-                    const oldTd = row.querySelector('td.auto-profit-info');
-                    if (oldTd) oldTd.remove();
-                });
+                tbody.querySelectorAll('tr').forEach(clearRowProfit);
                 allProfitSpans.clear();
                 // 清理 pendingRows 中残留的条目（Worker 再回来时 rowId 已失效）
                 pendingRows.clear();
             }
 
-            const SCD_raw = localStorage.getItem("SimcompaniesConstantsData");
-            if (!SCD_raw) return;
-            const SCD = JSON.parse(SCD_raw);
-            const SRC = JSON.parse(localStorage.getItem(`SimcompaniesRetailCalculation_${currentRealmId}`));
-            if (!SRC) return;
+            const SCD = readConstantsData();
+            if (!SCD?.data?.SALES) {
+                scheduleDataRetry(() => processNewRows(tbody));
+                return;
+            }
+            let SRC, shared;
+            try {
+                SRC = JSON.parse(localStorage.getItem('SimcompaniesRetailCalculation_' + currentRealmId));
+                if (!SRC) {
+                    scheduleDataRetry(() => processNewRows(tbody));
+                    return;
+                }
+                shared = buildSharedContext(SCD, SRC, currentResourceId);
+            } catch {
+                scheduleDataRetry(() => processNewRows(tbody));
+                return;
+            }
+            clearTimeout(_dataRetryTimer);
+            _dataRetryTimer = null;
+            // DOM 重绘可复用同一订单，但基础模型、工资或高管参数变化后必须重算。
+            _calculationSignature = JSON.stringify([SCD.sourceSchema, SCD.timestamp, shared, SRC.acceleration]);
 
-            // 扫描还未处理过的行，收集为订单数组
-            const rows = Array.from(tbody.querySelectorAll('tr'))
-                .filter(r => !r.hasAttribute('data-profit-calculated'));
+            // 订单可能从游戏缓存渲染，不依赖新市场请求；清理已移除行的在途任务。
+            for (const [rid, { row }] of pendingRows) {
+                if (!row.isConnected || row.closest('tbody') !== tbody) pendingRows.delete(rid);
+            }
+            const rows = Array.from(tbody.querySelectorAll('tr'));
 
             const orders = [];
             for (const row of rows) {
                 const data = extractNumbersFromAriaLabel(row.getAttribute('aria-label'));
-                if (!data) continue;
+                if (!data) {
+                    if (row.hasAttribute('data-profit-calculated')) clearRowProfit(row);
+                    continue;
+                }
+                const signature = getRowSignature(row);
+                if (row.__scMarketSignature === signature) {
+                    if (row.__profitData) {
+                        renderRowProfit(row, row.__profitData.profit, row.__profitData.time);
+                        continue;
+                    }
+                    if (pendingRows.has(row.__scMarketPendingId)) continue;
+                }
+                clearRowProfit(row);
 
                 const rowId = rowIdCounter++;
-                pendingRows.set(rowId, row);
+                row.__scMarketSignature = signature;
+                row.__scMarketPendingId = rowId;
+                pendingRows.set(rowId, { row, signature });
                 row.setAttribute('data-profit-calculated', '1');
                 orders.push({ rowId, price: data.price, quantity: data.quantity, quality: data.quality, resourceId: currentResourceId });
             }
 
             // 有订单才发送，避免空消息开销
             if (orders.length > 0) {
-                const shared = buildSharedContext(SCD, SRC, currentResourceId);
                 profitWorker.postMessage({
                     orders,
                     shared,
@@ -1049,175 +1391,334 @@ const MESSAGE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 512 512" styl
                     PROFIT_PER_BUILDING_LEVEL,
                     RETAIL_ADJUSTMENT
                 });
-            } else if (pendingRows.size > 0) {
-                // 清理 pendingRows 中已从 DOM 脱离的行（DOM 刷新后残留）
-                for (const [rid, row] of pendingRows) {
-                    if (!row.isConnected) pendingRows.delete(rid);
-                }
             }
 
             // 重算模拟结果
             updateGlobalSimulation();
         }
 
-        // ===== 监听购买成功（market-order/take POST），自动切回"全部" =====
+        // ===== 监听购买成功（market-order/take POST），等待现有订单列表更新 =====
         (function () {
             const TAKE_URL = '/api/v2/market-order/take/';
 
-            function onTakeSuccess() {
-                if (!currentResourceId || !currentRealmId) return;
-                const autoSelectEnabled = (() => {
-                    try {
-                        const cfg = JSON.parse(localStorage.getItem('SC_PageActions_Settings') || '{}');
-                        return cfg['autoSelectBestMarketRow'] === true;
-                    } catch (e) { return false; }
-                })();
-                if (!autoSelectEnabled) return;
-
-                // 清除当前pending状态，避免干扰
-                if (_pendingAutoSelectPollTimer) { clearTimeout(_pendingAutoSelectPollTimer); _pendingAutoSelectPollTimer = null; }
-                _pendingAutoSelect = null;
-
-                // 点击quality-selection下拉菜单中的"全部"，让游戏自然刷新数据
-                const qBtn = document.getElementById('quality-selection');
-                if (!qBtn) return;
-                const currentSpan = qBtn.querySelector('span');
-                const curQ = currentSpan ? parseInt(currentSpan.textContent?.trim()) : NaN;
-                if (isNaN(curQ)) return;
-
-                // 当前已是"全部"则不需要切换，游戏购买后会自动请求新数据
-                if (curQ === '全部' || isNaN(curQ)) return;
-
-                qBtn.click();
-                setTimeout(() => {
-                    const dropdownMenu = qBtn.parentElement?.querySelector('.dropdown-menu');
-                    if (!dropdownMenu) return;
-                    const items = dropdownMenu.querySelectorAll('li a');
-                    for (const item of items) {
-                        if (item.textContent?.trim() === '全部' || item.textContent?.trim() === 'All') {
-                            item.click();
-                            // 品质切换后游戏会自动请求新市场数据，正常流程会触发 updateGlobalSimulation
-                            return;
-                        }
-                    }
-                }, 100);
+            function startTake(body) {
+                if (!isCurrentMarketPage() || !isMarketProfitEnabled() || !isAutoSelectEnabled()) return null;
+                let request;
+                if (typeof body === 'string') {
+                    try { request = JSON.parse(body); } catch { }
+                    if (request?.resource != null && Number(request.resource) !== Number(currentResourceId)) return null;
+                }
+                const earlier = currentTakes();
+                if (earlier.some(take => take.unconfirmed)) return null;
+                const book = readMarketBook();
+                const retry = _staleAutoSelection;
+                const isStaleRetry = retry && retry.quantity === book?.quantity &&
+                    retry.bookSignature === getMarketBookSignature(book);
+                if (isStaleRetry) pendingTakes.delete(retry.take);
+                _staleAutoSelection = null;
+                const take = { resourceId: currentResourceId, realmId: currentRealmId,
+                    bookSignature: getMarketBookSignature(book), isStaleRetry: !!isStaleRetry, pageGeneration: _pageGeneration };
+                pendingTakes.add(take);
+                cancelAutoSelection();
+                if (request?.quantity > 0 && request.quantity === book?.quantity) {
+                    // 手动提交下一笔时，此前已回包的购买框剩余量已被新提交替代。
+                    for (const prior of earlier) if (prior.fills) prior.formSettled = true;
+                }
+                const orders = book?.ordersToConsider.map(order => order && ({
+                    id: order.id, kind: order.kind != null && Number.isSafeInteger(Number(order.kind)) ? Number(order.kind) : null,
+                    seller: order.seller?.id != null && Number.isSafeInteger(Number(order.seller.id))
+                        ? Number(order.seller.id) : null,
+                    quality: order.quality, price: order.price,
+                    quantity: order.quantity, available: order.quantityConsideringDecay
+                }));
+                return { take, request, requested: book?.quantity, orders };
             }
 
-            // 拦截 fetch
+            function fillsFromTrades(orders, trades, bought) {
+                if (trades === undefined) return undefined;
+                if (!Array.isArray(trades)) return null;
+                if (!Number.isSafeInteger(bought) || bought <= 0 || trades.length === 0) return null;
+                const remaining = new Map(orders?.filter(Boolean).map(order => [order.id, order.available]) ?? []);
+                const grouped = new Map();
+                let total = 0;
+                for (const trade of trades) {
+                    const quantity = Number(trade?.quantity);
+                    const price = Number(trade?.price);
+                    const quality = Number(trade?.quality ?? 0);
+                    const kind = trade?.kind == null ? null : Number(trade.kind);
+                    const seller = trade?.seller == null ? null : Number(trade.seller);
+                    if (!Number.isSafeInteger(Number(trade?.id)) || !Number.isSafeInteger(quantity) || quantity <= 0 ||
+                        !Number.isFinite(price) || !Number.isSafeInteger(quality) ||
+                        (trade?.kind != null && !Number.isSafeInteger(kind)) ||
+                        (seller !== null && !Number.isSafeInteger(seller))) return null;
+
+                    // trades[].id 标识成交记录；订单行要用卖家及商品成交属性匹配。
+                    const candidates = (orders || []).filter(order => order &&
+                        (seller === null || order.seller === seller) &&
+                        (kind === null || order.kind === null || order.kind === kind) &&
+                        Math.abs(price - order.price) <= 0.0005 && quality === (order.quality ?? 0) &&
+                        Number.isSafeInteger(remaining.get(order.id)) && remaining.get(order.id) > 0);
+                    if (!candidates.length || (seller === null && candidates.length !== 1)) return null;
+
+                    let left = quantity;
+                    for (const order of candidates) {
+                        const available = remaining.get(order.id);
+                        const units = Math.min(left, available);
+                        if (!units) continue;
+                        const prior = grouped.get(order.id);
+                        grouped.set(order.id, { order, bought: (prior?.bought ?? 0) + units });
+                        remaining.set(order.id, available - units);
+                        left -= units;
+                        if (!left) break;
+                    }
+                    if (left) return null;
+                    total += quantity;
+                }
+                if (total !== bought) return null;
+                return [...grouped.values()].map(({order, bought: units}) => ({
+                    id: order.id,
+                    quantity: order.quantity,
+                    available: order.available,
+                    bought: units
+                }));
+            }
+
+            function finishTake(snapshot, body, result, priceUnavailable = false) {
+                const {take, orders, requested} = snapshot;
+                if (!pendingTakes.has(take)) return;
+                let request = snapshot.request;
+                if (!request && typeof body === 'string') {
+                    try { request = JSON.parse(body); } catch { }
+                }
+                const bought = Number(result?.amountBought);
+                if (priceUnavailable && take.isStaleRetry) {
+                    // 玩家重买触发游戏原生刷新。撤销本次旧预填，等原生订单簿变化；不另发 GET。
+                    take.refreshing = true;
+                    take.remainder = 0;
+                    take.reviewAll = true;
+                    if (!take.manual && isCurrentMarketPage() && currentTakes().includes(take)) {
+                        clearOwnedQuantity(readMarketBook(), requested);
+                        scheduleAutoSelection();
+                    }
+                    return;
+                }
+                if (bought === 0 || (request?.resource != null && Number(request.resource) !== Number(take.resourceId))) {
+                    pendingTakes.delete(take);
+                    if (isCurrentMarketPage() && take.resourceId === currentResourceId && take.realmId === currentRealmId) scheduleAutoSelection();
+                    return;
+                }
+                // 优先用服务端 trades 的成交属性匹配购买前快照；旧版本没有 trades 时才按提交顺序推算。
+                // trades 存在但无法核对时，不回退到推算，避免把成交归到错误卖单。
+                take.unconfirmed = true;
+                if (!orders || Number(request?.resource) !== Number(take.resourceId) ||
+                    !Number.isSafeInteger(requested) || request.quantity !== requested ||
+                    !Number.isSafeInteger(bought) || bought <= 0 || bought > requested ||
+                    !Number.isSafeInteger(request.quality) || !Number.isFinite(request.maxPrice)) return;
+                let fills = fillsFromTrades(orders, result?.trades, bought);
+                if (fills === null) return;
+                if (fills === undefined) {
+                    fills = [];
+                    let left = bought;
+                    for (const order of orders) {
+                        if (!order || !Number.isFinite(order.price) || !Number.isSafeInteger(order.quality ?? 0)) return;
+                        if ((order.quality ?? 0) < request.quality || order.price > request.maxPrice) continue;
+                        const {id, quantity, available} = order;
+                        if (!Number.isSafeInteger(id) || !Number.isSafeInteger(quantity) ||
+                            !Number.isSafeInteger(available) || available < 0 || available > quantity) return;
+                        if (!available) continue;
+                        const units = Math.min(left, available);
+                        fills.push({id, quantity, available, bought: units});
+                        left -= units;
+                        if (!left) break;
+                    }
+                    if (left) return;
+                }
+                take.unconfirmed = false;
+                take.fills = fills;
+                take.remainder = requested - bought;
+                take.reviewAll = true;
+                take.retryAt = Date.now() + 1000;
+                take.retryAllowed = !take.manual && take.pageGeneration === _pageGeneration && !!take.bookSignature;
+                if (isCurrentMarketPage() && currentTakes().includes(take)) scheduleAutoSelection();
+            }
+
+            // fetch 与 XHR 均在发出 POST 时上锁。只有明确拒绝或成交为零才撤掉该次凭据。
+            function isTake(method, url) {
+                return method?.toUpperCase() === 'POST' && String(url).split(/[?#]/, 1)[0].endsWith(TAKE_URL);
+            }
+
             const origFetch = window.fetch;
-            window.fetch = async function (...args) {
-                const url = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
-                const isTake = url.includes(TAKE_URL);
-                const response = await origFetch.apply(this, args);
-                if (isTake && response.ok) {
+            window.fetch = async function (input, init) {
+                const snapshot = isTake(init?.method ?? input?.method, input?.url ?? input) ? startTake(init?.body) : null;
+                if (!snapshot) return origFetch.apply(this, arguments);
+                let body = init?.body;
+                if (body == null && typeof input?.clone === 'function') {
+                    try { body = input.clone().text().catch(() => null); } catch { }
+                }
+                let response;
+                try {
+                    response = await origFetch.apply(this, arguments);
+                } catch (error) {
+                    snapshot.take.unconfirmed = true;
+                    throw error;
+                }
+                if (response.ok) {
                     try {
-                        const cloned = response.clone();
-                        cloned.json().then(() => onTakeSuccess()).catch(() => { });
-                    } catch (e) { }
+                        Promise.all([body, response.clone().json()]).then(([payload, result]) => finishTake(snapshot, payload, result))
+                            .catch(() => { snapshot.take.unconfirmed = true; });
+                    } catch { snapshot.take.unconfirmed = true; }
+                } else {
+                    let result;
+                    try { result = await response.clone().json(); } catch { }
+                    finishTake(snapshot, null, response.status >= 400 && response.status < 500 ? {amountBought: 0} : undefined,
+                        result?.priceUnavailable === true);
                 }
                 return response;
             };
 
-            // 拦截 XHR
+            const takeRequests = new WeakSet();
             const origOpen = XMLHttpRequest.prototype.open;
+            const origSend = XMLHttpRequest.prototype.send;
             XMLHttpRequest.prototype.open = function (method, url) {
-                if (typeof url === 'string' && url.includes(TAKE_URL) && method.toUpperCase() === 'POST') {
-                    this.addEventListener('load', function () {
-                        if (this.status >= 200 && this.status < 300) {
-                            onTakeSuccess();
-                        }
-                    });
+                const result = origOpen.apply(this, arguments);
+                if (isTake(method, url)) takeRequests.add(this);
+                else takeRequests.delete(this);
+                return result;
+            };
+            XMLHttpRequest.prototype.send = function (body) {
+                const snapshot = takeRequests.delete(this) ? startTake(body) : null;
+                if (!snapshot) return origSend.apply(this, arguments);
+                const onEnd = () => {
+                    let result;
+                    try { result = this.responseType === 'json' ? this.response : JSON.parse(this.responseText); } catch { }
+                    const outcome = this.status >= 200 && this.status < 300 ? result
+                        : this.status >= 400 && this.status < 500 ? {amountBought: 0} : undefined;
+                    finishTake(snapshot, body, outcome, result?.priceUnavailable === true);
+                };
+                this.addEventListener('loadend', onEnd, { once: true });
+                try {
+                    return origSend.apply(this, arguments);
+                } catch (error) {
+                    this.removeEventListener('loadend', onEnd);
+                    finishTake(snapshot, body, {amountBought: 0});
+                    throw error;
                 }
-                return origOpen.apply(this, arguments);
             };
         })();
 
+        function destroy() {
+            _pageGeneration++;
+            clearTimeout(_autoSelectTimer);
+            _autoSelectTimer = null;
+            clearTimeout(_simDebounceTimer);
+            _simDebounceTimer = null;
+            clearTimeout(_qualitySelectTimer);
+            _qualitySelectTimer = null;
+            clearTimeout(_scrollTimer);
+            _scrollTimer = null;
+            clearTimeout(_dataRetryTimer);
+            _dataRetryTimer = null;
+            _calculationSignature = null;
+            clearTimeout(window._scMpInputTimer);
+            window._scMpInputTimer = null;
+            for (const frame of [calcTimer, _domRefreshFrame, _rowRefreshFrame]) {
+                if (frame !== null) cancelAnimationFrame(frame);
+            }
+            calcTimer = _domRefreshFrame = _rowRefreshFrame = null;
+            if (_pendingAutoSelectPollTimer) {
+                clearTimeout(_pendingAutoSelectPollTimer);
+                _pendingAutoSelectPollTimer = null;
+            }
+            _pendingAutoSelect = null;
+            _staleAutoSelection = null;
+            // 没有识别出领域的记录只属于这次页面，不能带到另一个领域。
+            for (const take of pendingTakes) if (take.realmId == null) pendingTakes.delete(take);
+            // 未更新的购买凭据仍保留，但旧列表重选只允许发生在原购买页面内。
+            for (const take of currentTakes()) take.retryAllowed = false;
+            _lastAutoSelectedSignature = null;
+            _autoSelectedProfit = null;
+            cleanupInputListeners();
+
+            if (_globalObserver) {
+                _globalObserver.disconnect();
+                _globalObserver = null;
+            }
+            if (_tableObserver) {
+                _tableObserver.disconnect();
+                _tableObserver = null;
+            }
+            stopMessageIconWatch();
+
+            _initDone = false;
+            _activeTbody?.querySelectorAll('tr').forEach(clearRowProfit);
+            pendingRows.clear();
+            allProfitSpans.clear();
+            _activeForm?.removeAttribute('data-market-calc-initialized');
+            _activeTbody = _activeForm = null;
+            summaryDisplay?.remove();
+            summaryDisplay = null;
+            currentResourceId = currentRealmId = null;
+        }
+
         return {
+            destroy,
             init(resourceId) {
-                // ---- 清理上一次初始化的残留 ----
-                // 1. 清理定时器
-                clearTimeout(_autoSelectTimer);
-                _autoSelectTimer = null;
-                if (_pendingAutoSelectPollTimer) {
-                    clearTimeout(_pendingAutoSelectPollTimer);
-                    _pendingAutoSelectPollTimer = null;
-                }
-                _pendingAutoSelect = null;
-                cleanupInputListeners();
-
-                // 2. 断开旧的 MutationObserver（防止累积！）
-                if (_globalObserver) {
-                    _globalObserver.disconnect();
-                    _globalObserver = null;
-                }
-                if (_tableObserver) {
-                    _tableObserver.disconnect();
-                    _tableObserver = null;
-                }
-                stopMessageIconWatch();
-
-                // 3. 重置初始化标记，允许重新初始化
-                _initDone = false;
-                // 【修复】rowIdCounter 不清零，而是使用递增计数器避免新旧 Worker 响应冲突
-                // 旧 Worker 响应到达时 pendingRows 已空会被跳过，但 ID 空间始终保持递增
-
-                // 4. 清理 pendingRows 中残留的行引用（防止 DOM 元素无法 GC）
-                pendingRows.clear();
-                allProfitSpans.clear();
-
-                // 5. 清除所有旧 form 上的 data-market-calc-initialized 标记
-                // 【关键修复】防止 SPA 切换时残留属性导致新页面跳过初始化
-                document.querySelectorAll('form[data-market-calc-initialized]').forEach(f => {
-                    f.removeAttribute('data-market-calc-initialized');
-                });
-
-                // 6. 清除旧 summaryDisplay 避免 DOM 碎片
-                if (summaryDisplay && summaryDisplay.parentNode) {
-                    summaryDisplay.remove();
-                }
-                summaryDisplay = null;
-
+                destroy();
                 // ---- 新页面初始化 ----
                 currentResourceId = resourceId;
                 currentRealmId = null;
-                const marketProfitEnabled = typeof window.isPageModuleEnabled === 'function'
-                    ? window.isPageModuleEnabled('marketProfit')
-                    : true;
+                const marketProfitEnabled = isMarketProfitEnabled();
+                if (!isCurrentMarketPage()) return;
                 if (!marketProfitEnabled && !isMarketMessageIconEnabled()) return;
                 startMessageIconWatch();
                 if (!marketProfitEnabled) return;
 
-                // --- 核心优化 1: 启动即判断零售属性 ---
-                let currentIsRetail = false;
-                const SCD_raw = localStorage.getItem("SimcompaniesConstantsData");
-                if (SCD_raw) {
-                    const SCD = JSON.parse(SCD_raw);
-                    currentIsRetail = Object.values(SCD.data.SALES).some(l => l.includes(parseInt(currentResourceId)));
+                // 最新版可能先移除损坏的基础缓存，等待原有更新任务就绪后恢复初始化。
+                const SCD = readConstantsData();
+                if (!SCD?.data?.SALES) {
+                    scheduleDataRetry(() => ResourceMarketHandler.init(resourceId));
+                    return;
                 }
 
                 // 如果不是零售商品，直接退出，不设置任何监听，不注入任何 UI
-                if (!currentIsRetail) {
+                if (getBuildingKindForResource(SCD) === null) {
                     return;
                 }
 
                 const tryInit = () => {
-                    // 如果已经初始化完成，不再重复执行（优化：避免 observer 反复调用）
-                    if (_initDone) return;
+                    if (!isCurrentMarketPage() || !isMarketProfitEnabled()) return;
 
                     const tbody = findValidTbody();
-                    const form = document.querySelector('form');
+                    const form = document.querySelector('input[name="quantity"]')?.closest('form');
 
                     // 1. 基础检查
-                    if (!tbody || !form) return;
-
-                    // 2. 检测是否已初始化（其他卡片已先完成），是则跳过
-                    // 【安全】不设置 _initDone，不清除 observer——因为上一个 init 已清理了残留属性
-                    // 如果真的是已初始化的页面，form 不应该有该属性（已被 cleanup 移除）
-                    // 如果是其他竞争条件，observer 会在后续 DOM 变化时再尝试
-                    if (form.hasAttribute('data-market-calc-initialized')) {
+                    if (!tbody || !form) {
+                        if (!tbody) updateGlobalSimulation();
                         return;
                     }
 
+                    if (_initDone && tbody === _activeTbody && form === _activeForm &&
+                        summaryDisplay?.isConnected && summaryDisplay.querySelector('#sc-sim-content')) {
+                        attachInputListener();
+                        return;
+                    }
+
+                    if (_tableObserver) _tableObserver.disconnect();
+                    if (_rowRefreshFrame !== null) cancelAnimationFrame(_rowRefreshFrame);
+                    _rowRefreshFrame = null;
+                    pendingRows.clear();
+                    allProfitSpans.clear();
+                    clearTimeout(_dataRetryTimer);
+                    _dataRetryTimer = null;
+                    if (form !== _activeForm || !summaryDisplay?.querySelector('#sc-sim-content')) {
+                        cleanupInputListeners();
+                        _activeForm?.removeAttribute('data-market-calc-initialized');
+                        summaryDisplay?.remove();
+                        summaryDisplay = null;
+                    }
+                    _activeTbody = tbody;
+                    _activeForm = form;
+                    currentRealmId = null;
                     // 3. 提取 Realm ID
                     extractRealmIdOnce(tbody);
 
@@ -1225,7 +1726,8 @@ const MESSAGE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 512 512" styl
                     const formParent = form.parentElement;
                     const container = formParent?.parentElement?.parentElement;
 
-                    if (container && !container.querySelector('[data-custom-notice]')) {
+                    if (!container) return;
+                    if (!summaryDisplay?.isConnected) {
                         // 扫货模拟面板：固定头部（提示+按钮）+ 动态结果区
                         const d7 = DM();
                         const isNarrow7 = window.innerWidth <= 576;
@@ -1489,7 +1991,9 @@ const MESSAGE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 512 512" styl
 
                         // 小屏幕：通过窗口宽度判断，≤991px 为小屏，需要滚动到表格底部
                         if (window.innerWidth <= 991) {
-                            setTimeout(() => {
+                            clearTimeout(_scrollTimer);
+                            _scrollTimer = setTimeout(() => {
+                                if (!isCurrentMarketPage() || tbody !== _activeTbody || !tbody.isConnected) return;
                                 const rows = tbody.querySelectorAll('tr');
                                 const lastRow = rows[rows.length - 1];
                                 if (lastRow) lastRow.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -1505,39 +2009,54 @@ const MESSAGE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 512 512" styl
 
                     // 6. 初始执行：此时确认为零售，直接处理
                     processNewRows(tbody);
+                    attachInputListener();
 
-                    // 7. 开启表格行监听（使用模块级变量，确保断开旧的）
-                    if (_tableObserver) _tableObserver.disconnect();
-                    _tableObserver = new MutationObserver(() => {
-                        requestAnimationFrame(() => processNewRows(tbody));
+                    // 同时处理原生订单行增删、单元格重建及原地更新，忽略自身利润列写入。
+                    _tableObserver = new MutationObserver(mutations => {
+                        const nativeChange = mutations.some(mutation => {
+                            if (mutation.type === 'attributes') return true;
+                            const row = mutation.target.closest?.('tr');
+                            // React 可能只移除插件列或清空其中的文字；复用有效结果恢复。
+                            if (row?.__profitData && row.__scMarketSignature === getRowSignature(row) &&
+                                !row.querySelector('td.auto-profit-info span')?.textContent) return true;
+                            if (mutation.target.closest?.('td.auto-profit-info')) return false;
+                            return [...mutation.addedNodes, ...mutation.removedNodes].some(node =>
+                                node.nodeType !== 1 || !node.matches('td.auto-profit-info'));
+                        });
+                        if (!nativeChange || _rowRefreshFrame !== null) return;
+                        _rowRefreshFrame = requestAnimationFrame(() => {
+                            _rowRefreshFrame = null;
+                            processNewRows(tbody);
+                        });
                     });
-                    _tableObserver.observe(tbody, { childList: true });
-
-                    // 8. 初始化成功，停止全局 document 监听
-                    if (_globalObserver) {
-                        _globalObserver.disconnect();
-                        _globalObserver = null;
-                    }
+                    _tableObserver.observe(tbody, {
+                        childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label']
+                    });
                 };
 
-                // --- 核心优化 2: 仅在零售模式下启动监听 ---
-                tryInit();
-
-                // 如果 tryInit 已标记完成（初始化已存在），不再创建全局 observer
-                if (!_initDone) {
-                    // 使用模块级 _globalObserver，确保之前已断开
-                    _globalObserver = new MutationObserver((mutations) => {
-                        // 如果已经初始化完成，不再执行昂贵的 tryInit
-                        if (_initDone) return;
-                        for (const mutation of mutations) {
-                            if (mutation.addedNodes.length) {
-                                tryInit();
-                                break;
-                            }
-                        }
+                // 初始化后仍守护宿主节点；仅在失效时重新查找，不扫描每条聊天/UI 更新。
+                _globalObserver = new MutationObserver(() => {
+                    if (!isCurrentMarketPage()) {
+                        destroy();
+                        return;
+                    }
+                    if (!isMarketProfitEnabled()) {
+                        const resourceId = currentResourceId;
+                        destroy();
+                        if (isMarketMessageIconEnabled()) ResourceMarketHandler.init(resourceId);
+                        return;
+                    }
+                    if (_activeTbody?.isConnected && _activeForm?.isConnected &&
+                        _quantityInput?.isConnected && summaryDisplay?.isConnected &&
+                        summaryDisplay.querySelector('#sc-sim-content')) return;
+                    if (_domRefreshFrame !== null) return;
+                    _domRefreshFrame = requestAnimationFrame(() => {
+                        _domRefreshFrame = null;
+                        tryInit();
                     });
-                    _globalObserver.observe(document.body, { childList: true, subtree: true });
-                }
+                });
+                _globalObserver.observe(document.body, { childList: true, subtree: true });
+                tryInit();
             }
         };
 

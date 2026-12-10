@@ -1,4 +1,7 @@
-const ResourceMarketHandler = { init: (...args) => window.SC_Modules?.ResourceMarketHandler?.init(...args) };
+const ResourceMarketHandler = {
+    init: (...args) => window.SC_Modules?.ResourceMarketHandler?.init(...args),
+    destroy: () => window.SC_Modules?.ResourceMarketHandler?.destroy()
+};
 const incomingContractsHandler = { init: (...args) => window.SC_Modules?.incomingContractsHandler?.init(...args) };
 const outgoingContractMPHandler = {
     init: (...args) => window.SC_Modules?.outgoingContractMPHandler?.init(...args),
@@ -23,14 +26,17 @@ const BuildingAuctionLevelFilterLifecycle = { destroy: (...args) => window.SC_Mo
         const RETAIL_DETAIL_PATTERN = /\/b\/\d+\/retail\/[^\/?#]+\/?(?:[?#].*)?$/;
         const PAGE_ACTIONS = {
             marketPage: { //交易所页面
-                pattern: /^https:\/\/www\.simcompanies\.com(?:\/[^\/]+)?\/market\/resource\/(\d+)\/?$/,
+                pattern: /^https:\/\/www\.simcompanies\.com(?:\/[^\/]+)?\/market\/resource\/(\d+)\/?(?:[?#].*)?$/,
                 action: (url) => {
                     let messageIconEnabled = false;
                     try {
                         const config = JSON.parse(localStorage.getItem('SC_PageActions_Settings') || '{}');
                         messageIconEnabled = config['marketMessageIcon'] === true;
                     } catch (e) { /* ignore */ }
-                    if (!isPageModuleEnabled('marketProfit') && !messageIconEnabled) return;
+                    if (!isPageModuleEnabled('marketProfit') && !messageIconEnabled) {
+                        ResourceMarketHandler.destroy();
+                        return;
+                    }
 
                     const match = url.match(/\/resource\/(\d+)\/?/);
                     const resourceId = match ? match[1] : null;
@@ -137,6 +143,9 @@ const BuildingAuctionLevelFilterLifecycle = { destroy: (...args) => window.SC_Mo
 
         function handlePage() {
             const url = location.href;
+            if (!PAGE_ACTIONS.marketPage.pattern.test(url)) {
+                ResourceMarketHandler.destroy();
+            }
             if (!PAGE_ACTIONS.outgoingContractPage.pattern.test(url) || !isPageModuleEnabled('outgoingMP')) {
                 outgoingContractMPHandler.destroy();
             }
