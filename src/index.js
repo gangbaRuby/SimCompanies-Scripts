@@ -217,6 +217,9 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
                 font-size: 12px;
                 white-space: nowrap;
             }
+            .SimcompaniesRetailCalculation-action-btn:focus:not(:focus-visible) {
+                outline: none;
+            }
             .SimcompaniesRetailCalculation-action-btn:disabled {
                 background: #607D8B;
                 cursor: not-allowed;
