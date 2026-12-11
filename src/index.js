@@ -1207,7 +1207,7 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
                 { type: 'toggle', key: 'salesOfficeHelper', label: '销售办公室优化（测试中）' },
                 { type: 'toggle', key: 'paQuestAnswers', label: 'PA任务答案', defaultEnabled: true },
                 { type: 'toggle', key: 'snipboardPreview', label: 'Snipboard图片预览', defaultEnabled: true },
-                { type: 'toggle', key: 'chatInputExpander', label: '聊天输入框自动扩大（测试）', defaultEnabled: true, subContent: createChatInputHeightControls },
+                { type: 'toggle', key: 'chatInputExpander', label: '聊天输入框固定高度（测试）', defaultEnabled: true, subContent: createChatInputHeightControls },
                 { type: 'toggle', key: 'chatEmojiPicker', label: '聊天表情选择器', defaultEnabled: true },
                 { type: 'toggle', key: 'chatHistoryScroll', label: '上滚加载聊天历史' },
             ];
@@ -5581,16 +5581,15 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
     })();
 
     // ======================
-    // 模块24：聊天输入框自动扩大
+    // 模块24：聊天输入框固定高度
     // ======================
     (function () {
         'use strict';
 
         var MODULE_KEY = 'chatInputExpander';
         var activeSession = null;
-        var releaseTimer = null;
+        var discoveryObserver = null;
         var KEYBOARD_HEIGHT_DELTA = 60;
-        var KEYBOARD_FALLBACK_DELAY = 450;
         var restingLayoutHeight = window.innerHeight;
         var restingViewportHeight = window.visualViewport?.height || window.innerHeight;
 
@@ -5616,7 +5615,7 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
                     transition: box-shadow 0.2s, border-color 0.2s !important;
                 }
 
-                /* 焦点在输入框内时的扩大状态（默认桌面端/平板） */
+                /* 聊天输入框的固定展开状态（默认桌面端/平板） */
                 .sc-chat-textarea-focused {
                     height: var(--sc-chat-input-height, ${desktopHeight}px) !important;
                     top: 0px !important;
@@ -5796,24 +5795,44 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
             };
         }
 
-        // 初始化模块
+        function ensureChatInputSession() {
+            if (!isEnabled() || activeSession?.textarea?.isConnected) return;
+            var textareas = document.querySelectorAll('textarea');
+            for (var i = 0; i < textareas.length; i++) {
+                if (isChatInput(textareas[i])) {
+                    expandInput(textareas[i]);
+                    return;
+                }
+            }
+        }
+
+        function observeMutationTarget(observer, target, options) {
+            if (observer && target && target.nodeType === 1 && target.isConnected) {
+                observer.observe(target, options);
+            }
+        }
+
+        // 初始化模块，并在聊天输入框尚未渲染时等待 React 挂载。
         function init() {
             if (!isEnabled()) return;
             injectStyles();
+            if (!discoveryObserver && document.body) {
+                discoveryObserver = new MutationObserver(function () {
+                    ensureChatInputSession();
+                });
+                observeMutationTarget(discoveryObserver, document.body, { childList: true, subtree: true });
+            }
+            ensureChatInputSession();
         }
 
-        var isClickingInside = false;
-
-        // 监听仅属于本次聚焦；失焦时先停止追随键盘，发送点击完成后再恢复布局。
+        // 停止当前聊天室的布局跟踪；关闭开关、离开页面或 React 移除节点时调用。
         function stopTracking() {
             var session = activeSession;
             if (!session) return;
             if (session.frame !== null) cancelAnimationFrame(session.frame);
             clearTimeout(session.settleTimer);
-            clearTimeout(session.fallbackTimer);
             session.frame = null;
             session.settleTimer = null;
-            session.fallbackTimer = null;
             session.resizeObserver?.disconnect();
             session.viewport?.removeEventListener('resize', requestLayout);
             session.viewport?.removeEventListener('scroll', requestLayout);
@@ -5853,11 +5872,6 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
             restingViewportHeight = metrics.height;
         }
 
-        function keyboardGeometryChanged(session, metrics) {
-            return session.initialLayoutHeight - metrics.layoutHeight > KEYBOARD_HEIGHT_DELTA ||
-                session.initialViewportHeight - metrics.height > KEYBOARD_HEIGHT_DELTA;
-        }
-
         function getMobileLayoutMode(session, metrics) {
             // 浏览器已经缩短布局视口时，原生 100% 高度会自行适配；再改外壳会造成双重收缩。
             if (session.initialLayoutHeight - metrics.layoutHeight > KEYBOARD_HEIGHT_DELTA) return 'native';
@@ -5871,10 +5885,10 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
             if (!room || !session.resizeObserver) return;
             var children = new Set(room.children);
             session.observedChildren.forEach(function (child) {
-                if (!children.has(child)) session.resizeObserver.unobserve(child);
+                if (!children.has(child) && child?.isConnected) session.resizeObserver.unobserve(child);
             });
             children.forEach(function (child) {
-                if (!session.observedChildren.has(child)) session.resizeObserver.observe(child);
+                if (child?.isConnected && !session.observedChildren.has(child)) session.resizeObserver.observe(child);
             });
             session.observedChildren = children;
         }
@@ -5897,9 +5911,9 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
             if (typeof ResizeObserver === 'function') session.resizeObserver = new ResizeObserver(queueLayout);
             var ancestor = session.containers.chatRoom;
             while (ancestor) {
-                session.resizeObserver?.observe(ancestor);
-                if (ancestor !== document.body) {
-                    session.observer.observe(ancestor, { attributes: true, attributeFilter: ['class', 'style'] });
+                if (ancestor.isConnected) session.resizeObserver?.observe(ancestor);
+                if (ancestor !== document.body && ancestor.isConnected) {
+                    observeMutationTarget(session.observer, ancestor, { attributes: true, attributeFilter: ['class', 'style'] });
                 }
                 ancestor = ancestor.parentElement;
             }
@@ -5924,6 +5938,12 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
                     setLayoutProperty(shell, '--sc-chat-room-max-height', Math.max(0, metrics.bottom - shellTop) + 'px');
                     if (!shell.classList.contains('sc-chat-room-constrained')) shell.classList.add('sc-chat-room-constrained');
                     clearLayoutConstraint(room);
+                } else if (session.mobileLayout === 'shell' && room?.isConnected) {
+                    // 页面外壳未识别时限制聊天室本身，避免固定高度输入区被键盘遮挡。
+                    var roomTop = room.getBoundingClientRect().top;
+                    setLayoutProperty(room, '--sc-chat-room-max-height', Math.max(0, metrics.bottom - roomTop - 8) + 'px');
+                    if (!room.classList.contains('sc-chat-room-constrained')) room.classList.add('sc-chat-room-constrained');
+                    clearLayoutConstraint(shell);
                 } else {
                     clearLayoutConstraint(shell);
                     clearLayoutConstraint(room);
@@ -5957,26 +5977,20 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
                 collapseAll();
                 return;
             }
-            if (!session.listening || document.activeElement !== session.textarea || isClickingInside) return;
+            if (!session.listening) return;
 
             session.mobile = window.matchMedia('(max-width: 767px)').matches;
             var metrics = getViewportMetrics();
-            var geometryChanged = keyboardGeometryChanged(session, metrics);
             if (!session.expanded) {
-                if (session.mobile && !geometryChanged && !session.allowFallback) return;
-                clearTimeout(session.fallbackTimer);
-                session.fallbackTimer = null;
                 applyExpandedClasses(session);
                 installLayoutObservers(session);
             }
-            session.allowFallback = false;
             session.mobileLayout = session.mobile ? getMobileLayoutMode(session, metrics) : 'room';
             renderLayout(session, metrics);
         }
 
-        function queueLayout(allowFallback) {
+        function queueLayout() {
             if (activeSession?.listening) {
-                if (allowFallback === true) activeSession.allowFallback = true;
                 if (activeSession.frame !== null) return;
                 activeSession.frame = requestAnimationFrame(updateLayout);
             }
@@ -5984,10 +5998,10 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
 
         function requestLayout() {
             if (!activeSession?.listening) return;
-            queueLayout(false);
+            queueLayout();
             clearTimeout(activeSession.settleTimer);
             // 复核键盘动画后的布局；更晚的游戏重排由 ResizeObserver 继续跟踪。
-            activeSession.settleTimer = setTimeout(function () { queueLayout(false); }, 250);
+            activeSession.settleTimer = setTimeout(function () { queueLayout(); }, 250);
         }
 
         function startTracking(textarea, containers) {
@@ -5997,8 +6011,8 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
                 viewport: window.visualViewport, url: location.href,
                 initialLayoutHeight: restingLayoutHeight, initialViewportHeight: restingViewportHeight,
                 mobile: window.matchMedia('(max-width: 767px)').matches,
-                expanded: false, mobileLayout: 'none', allowFallback: false,
-                frame: null, settleTimer: null, fallbackTimer: null, listening: true, observer: null,
+                expanded: false, mobileLayout: 'none',
+                frame: null, settleTimer: null, listening: true, observer: null,
                 resizeObserver: null, observedChildren: new Set(), layoutObserversInstalled: false
             };
             var session = activeSession;
@@ -6006,23 +6020,19 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
             session.viewport?.addEventListener('scroll', requestLayout);
             window.addEventListener('resize', requestLayout);
             window.addEventListener('orientationchange', requestLayout);
-            // React 移除聚焦节点不一定触发 focusout，保留引用以清理所有原容器。
-            // 发送按钮按下后的短暂失焦仍保留此清理观察器，直到点击结束。
+            // React 移除节点不一定触发 focusout，保留引用以清理所有原容器。
             session.observer = new MutationObserver(records => {
                 if (activeSession !== session) return;
                 if (!textarea.isConnected || session.url !== location.href) {
-                    collapseAll();
+                    cleanupSession(session);
+                    if (session.url === location.href) ensureChatInputSession();
                     return;
                 }
                 if (!session.listening) return;
                 var currentContainers = session.containers;
                 if (textarea.parentElement !== session.parent ||
                     (currentContainers.chatRoom && !currentContainers.chatRoom.contains(textarea))) {
-                    if (document.activeElement === textarea) {
-                        expandInput(textarea);
-                    } else {
-                        collapseAll();
-                    }
+                    expandInput(textarea);
                     return;
                 }
                 if (records.some(record => record.type === 'attributes' ||
@@ -6038,19 +6048,35 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
                     }
                     currentContainers.messageArea = nextContainers.messageArea;
                     if (session.layoutObserversInstalled) observeRoomChildren(session);
-                    queueLayout(false);
+                    queueLayout();
                 }
             });
-            session.observer.observe(document.body, { childList: true, subtree: true });
-            if (session.mobile) {
-                // 不阻塞浏览器默认的软键盘唤起；等键盘真实出现后再改尺寸。
-                session.fallbackTimer = setTimeout(function () {
-                    session.fallbackTimer = null;
-                    queueLayout(true);
-                }, KEYBOARD_FALLBACK_DELAY);
-            } else {
-                queueLayout(false);
+            if (!document.body?.isConnected) {
+                collapseContainers(textarea);
+                return;
             }
+            observeMutationTarget(session.observer, document.body, { childList: true, subtree: true });
+            queueLayout();
+        }
+
+        function cleanupSession(session) {
+            if (!session) return;
+            var textarea = session.textarea;
+            var containers = session.containers || {};
+            if (activeSession === session) {
+                stopTracking();
+                activeSession = null;
+            }
+            session.observer?.disconnect();
+            clearLayoutConstraint(containers.pageShell);
+            clearLayoutConstraint(containers.chatRoom);
+            textarea?.classList.remove('sc-chat-textarea-transition', 'sc-chat-textarea-focused');
+            session.parent?.classList.remove('sc-chat-wrap-focused');
+            containers.inputGroup?.classList.remove('sc-chat-input-group-focused');
+            containers.btnContainer?.classList.remove('sc-chat-btn-focused');
+            containers.outerContainer?.classList.remove('sc-chat-outer-focused');
+            var outer = containers.outerContainer || containers.inputGroup;
+            outer?.style.removeProperty('--sc-chat-input-height');
         }
 
         // 收缩单个输入框关联的所有容器
@@ -6063,9 +6089,6 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
                 clearLayoutConstraint(containers.pageShell);
                 clearLayoutConstraint(containers.chatRoom);
                 activeSession = null;
-                clearTimeout(releaseTimer);
-                releaseTimer = null;
-                isClickingInside = false;
             }
             textarea.classList.remove('sc-chat-textarea-transition');
             textarea.classList.remove('sc-chat-textarea-focused');
@@ -6099,44 +6122,11 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
             }
         }
 
-        // 监听鼠标按下事件，判断用户点击是否在聊天输入组件内部（例如点击发送按钮），此时不能立刻失焦收缩，避免点击位移失效
-        var downEvent = window.PointerEvent ? 'pointerdown' : 'mousedown';
-        var upEvent = window.PointerEvent ? 'pointerup' : 'mouseup';
-        document.addEventListener(downEvent, function (e) {
-            if (!isEnabled()) return;
-            var target = e.target;
-            if (target) {
-                var outer = activeSession?.containers.outerContainer || activeSession?.containers.inputGroup;
-                if (outer?.contains(target)) {
-                    isClickingInside = true;
-                    return;
-                }
-            }
-            isClickingInside = false;
-        });
-
-        // 鼠标松开后延迟重置点击状态，如果此时焦点彻底移出了输入框，则在交互完成后收缩
-        function releaseInteraction() {
-            if (!isEnabled() || !activeSession) return;
-            clearTimeout(releaseTimer);
-            releaseTimer = setTimeout(function () {
-                releaseTimer = null;
-                isClickingInside = false;
-                var activeEl = document.activeElement;
-                if (!isChatInput(activeEl)) {
-                    collapseAll();
-                } else {
-                    requestLayout();
-                }
-            }, 150);
-        }
-        document.addEventListener(upEvent, releaseInteraction);
-        if (window.PointerEvent) document.addEventListener('pointercancel', releaseInteraction);
-
-        // 利用全局事件代理监听焦点，避免 React 重新渲染页面导致绑定失效
+        // 利用全局事件代理监听焦点，避免 React 重新渲染页面导致绑定失效。
+        // 固定高度模式下，焦点只负责触发布局复核，不再控制展开/收缩。
         function expandInput(target) {
             if (!isEnabled()) return;
-            if (isChatInput(target)) {
+            if (target?.isConnected && isChatInput(target)) {
                 collapseAll();
                 ensureStyles();
                 var containers = findContainers(target);
@@ -6149,12 +6139,7 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
 
         document.addEventListener('focusout', function (e) {
             var target = e.target;
-            if (isChatInput(target)) {
-                if (activeSession?.textarea === target) stopTracking();
-                // 如果用户当前正在点击输入区内部（如发送按钮），绝不立刻收缩以防止点击丢失
-                if (isClickingInside) return;
-                collapseContainers(target);
-            }
+            if (isChatInput(target) && activeSession?.textarea === target) requestLayout();
         });
 
         window.addEventListener('resize', refreshRestingViewport);
@@ -6167,15 +6152,20 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
         // 供设置面板在修改自定义高度后立即重新生成样式
         window.scChatInputExpanderApplyStyles = function () {
             if (!isEnabled()) {
+                discoveryObserver?.disconnect();
+                discoveryObserver = null;
                 collapseAll();
                 return;
             }
+            init();
             injectStyles();
             var activeEl = document.activeElement;
-            if (activeSession?.textarea === activeEl) {
-                if (activeSession.expanded) queueLayout(false);
+            if (activeSession?.textarea?.isConnected) {
+                queueLayout();
             } else if (isChatInput(activeEl)) {
                 expandInput(activeEl);
+            } else {
+                ensureChatInputSession();
             }
         };
     })();
