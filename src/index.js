@@ -718,6 +718,9 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
                     if (key === 'salesOfficeHelper') {
                         window.SC_Modules?.salesOfficeHelper?.init();
                     }
+                    if (key === 'executivePoachingAlert') {
+                        window.SC_Modules?.executivePoachingAlert?.init();
+                    }
                     if (key === 'outgoingMP') {
                         window.SC_Modules?.outgoingContractMPHandler?.init();
                     }
@@ -1205,6 +1208,7 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
                 { type: 'toggle', key: 'chatAccessibility', label: '聊天室色弱辅助', defaultEnabled: false },
                 { type: 'toggle', key: 'chatBlock', label: '聊天室全局屏蔽', defaultEnabled: false, subContent: createChatBlockManageControls },
                 { type: 'toggle', key: 'landscapeHighlight', label: '地图空闲建筑高亮' },
+                { type: 'toggle', key: 'executivePoachingAlert', label: '地图高管被挖提醒' },
                 { type: 'toggle', key: 'restaurantStock', label: '餐馆备货提醒' },
                 { type: 'toggle', key: 'buildingUpgradeMaterialCopy', label: '复制升级所需建材' },
                 { type: 'toggle', key: 'salesOfficeHelper', label: '销售办公室优化（测试中）' },
