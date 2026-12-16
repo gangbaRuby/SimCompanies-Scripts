@@ -1,6 +1,7 @@
 ﻿import { getRealmIdFromLink } from '../core/storage.js';
 import { DM } from '../utils/ui.js';
 import { registerExportInfo } from '../core/exportInfo.js';
+import { capturePoachingRequest } from './executivePoachingAlert.js';
 
         const ExecutiveTrainingModule = (function () {
         let panelRelocateTimer = null;
@@ -439,30 +440,72 @@ import { registerExportInfo } from '../core/exportInfo.js';
         }
 
         // --- 拦截部分（优化：仅匹配目标URL时才处理响应体） ---
+        function responseReader(input, method, signal) {
+            const url = typeof input === 'string' ? input : input?.url || input?.href || '';
+            if (typeof url !== 'string') return null;
+            const training = url.includes(OFFERS_URL) || url.includes(NOTIFICATIONS_KEYWORD) ||
+                EXEC_API_REGEX.test(url) || CURRENT_EXECS_API_REGEX.test(url);
+            let capture;
+            try { capture = capturePoachingRequest(url, method, signal); } catch { /* 旁读失败不影响原请求。 */ }
+            if (!training) return capture;
+            return (data, ok) => {
+                try { capture?.(data, ok); } finally { if (ok && data) processData(url, data); }
+            };
+        }
+
+        // 列表失败也需释放在途标记。处理单笔报价成功时，游戏可能返回 204。
+        function deliver(receive, data, ok) {
+            try { receive?.(data, ok); } catch { /* 保留游戏的响应和错误。 */ }
+        }
+
         const _fetch = window.fetch;
         window.fetch = async function (...args) {
-            const res = await _fetch.apply(this, args);
-            const url = typeof args[0] === 'string' ? args[0] : (args[0].url || "");
-            // 仅当URL匹配目标时才克隆响应体，避免每次请求的性能开销
-            if (url.includes(OFFERS_URL) || url.includes(NOTIFICATIONS_KEYWORD) || EXEC_API_REGEX.test(url) || CURRENT_EXECS_API_REGEX.test(url)) {
-                res.clone().text().then(text => { try { processData(url, JSON.parse(text)); } catch (e) { } });
+            const [input, options] = args;
+            const receive = responseReader(input, options?.method || input?.method, options?.signal || input?.signal);
+            let res;
+            try { res = await _fetch.apply(this, args); }
+            catch (error) { deliver(receive, undefined, false); throw error; }
+            if (!receive) return res;
+            if (!res.ok || res.status === 204 || receive.statusOnly) {
+                deliver(receive, undefined, res.ok);
+            } else {
+                try {
+                    res.clone().json().then(data => deliver(receive, data, true), () => deliver(receive, undefined, false));
+                } catch { deliver(receive, undefined, false); }
             }
             return res;
         };
+
         const _open = XMLHttpRequest.prototype.open;
-        XMLHttpRequest.prototype.open = function (m, url) {
-            // 仅当URL匹配目标时才添加load监听
-            if (typeof url === 'string' && (url.includes(OFFERS_URL) || url.includes(NOTIFICATIONS_KEYWORD) || EXEC_API_REGEX.test(url) || CURRENT_EXECS_API_REGEX.test(url))) {
-                this.addEventListener("load", function () {
-                    try {
-                        if (this.responseText) {
-                            const d = JSON.parse(this.responseText);
-                            processData(url, d);
-                        }
-                    } catch (e) { }
-                });
+        const _send = XMLHttpRequest.prototype.send;
+        const xhrTargets = new WeakMap();
+        XMLHttpRequest.prototype.open = function (method, url) {
+            const result = _open.apply(this, arguments);
+            xhrTargets.set(this, { method, url });
+            return result;
+        };
+        XMLHttpRequest.prototype.send = function (...args) {
+            const target = xhrTargets.get(this);
+            const receive = target && responseReader(target.url, target.method);
+            if (!receive) return _send.apply(this, args);
+            const finish = () => {
+                const ok = this.status >= 200 && this.status < 300 && xhrTargets.get(this) === target;
+                let data;
+                try {
+                    if (ok && !receive.statusOnly && this.status !== 204) {
+                        if (this.responseType === 'json') data = this.response;
+                        else if (!this.responseType || this.responseType === 'text') data = JSON.parse(this.responseText);
+                    }
+                } catch { /* 非 JSON 不能确认列表。 */ }
+                deliver(receive, data, ok);
+            };
+            this.addEventListener('loadend', finish, { once: true });
+            try { return _send.apply(this, args); }
+            catch (error) {
+                this.removeEventListener('loadend', finish);
+                deliver(receive, undefined, false);
+                throw error;
             }
-            return _open.apply(this, arguments);
         };
 
         return {

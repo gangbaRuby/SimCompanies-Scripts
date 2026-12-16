@@ -46,7 +46,6 @@ export function getRealmIdFromLink() {
     return null;
 }
 
-export const getScopedKey = (k) => {
-    const realmId = typeof getRealmIdFromLink === 'function' ? getRealmIdFromLink() : null;
+export const getScopedKey = (k, realmId = getRealmIdFromLink()) => {
     return realmId !== null ? `R${realmId}-${k}` : k;
 };

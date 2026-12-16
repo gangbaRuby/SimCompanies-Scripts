@@ -1,5 +1,26 @@
 import { RegionData } from '../features/regionData.js';
 
+// 首屏通知可能早于地图挂载。只公开已经过代次、领域和公司校验的身份。
+// undefined 表示本页尚未观察到身份查询，null 表示查询中或身份已失效。
+let capturedIdentity;
+const identityListeners = new Set();
+
+export function getCapturedIdentity() {
+    return capturedIdentity;
+}
+
+export function subscribeCapturedIdentity(listener) {
+    identityListeners.add(listener);
+    return () => identityListeners.delete(listener);
+}
+
+function publishIdentity(owner) {
+    capturedIdentity = owner;
+    for (const listener of identityListeners) {
+        try { listener(owner); } catch { /* 消费方异常不影响原有领域数据捕获。 */ }
+    }
+}
+
 // 仅消费已有响应；不发请求、不续期完整缓存、不接管主动更新或失败备用流程。
 // 明确无高管时使用零加成；首次计算数据在内存收齐后保存，不把残缺响应当作零值。
 export function installRegionDataCapture() {
@@ -84,6 +105,7 @@ export function installRegionDataCapture() {
         // auth 也可能揭示换账号/领域，发出时立即暂停依赖身份的写入。
         if (route.type === 'sync' || route.type === 'auth' || route.type === 'restart') {
             identity = null;
+            publishIdentity(null);
             pendingData = null;
             identityEpoch++;
             lastIdentitySequence = order;
@@ -179,6 +201,7 @@ export function installRegionDataCapture() {
                 identity = { realmId: auth.realmId, companyId: auth.companyId, company: auth.company, challengeStart,
                     executivesUnavailable: auth.realmId === 2 || data.levelInfo?.capabilities?.executives === false };
                 lastIdentitySequence = request.order;
+                publishIdentity(identity);
                 // sync 仅用于隔离切换中的响应，不扩大此次数据截取范围。
                 if (request.type === 'sync') return;
                 merge(request, auth.realmId, {

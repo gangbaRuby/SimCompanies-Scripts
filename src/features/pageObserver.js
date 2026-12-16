@@ -127,9 +127,10 @@ const BuildingAuctionLevelFilterLifecycle = { destroy: (...args) => window.SC_Mo
                     tryInit(300, 3); // 300ms → 600ms → 1200ms → 2400ms
                 }
             },
-            landscapePage: { //地图页面空闲建筑高亮
-                pattern: /\/landscape\/?$/,
+            landscapePage: { // 地图提醒和空闲建筑高亮
+                pattern: /\/landscape\/?(?:[?#].*)?$/,
                 action: () => {
+                    window.SC_Modules?.executivePoachingAlert?.init();
                     setTimeout(() => {
                         LandscapeIdleBuildingHighlight.init();
                     }, 500);
@@ -146,6 +147,7 @@ const BuildingAuctionLevelFilterLifecycle = { destroy: (...args) => window.SC_Mo
             if (!PAGE_ACTIONS.marketPage.pattern.test(url)) {
                 ResourceMarketHandler.destroy();
             }
+            if (!/\/landscape\/?$/.test(location.pathname)) window.SC_Modules?.executivePoachingAlert?.destroy();
             if (!PAGE_ACTIONS.outgoingContractPage.pattern.test(url) || !isPageModuleEnabled('outgoingMP')) {
                 outgoingContractMPHandler.destroy();
             }
