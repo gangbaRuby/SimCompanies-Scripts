@@ -6,11 +6,13 @@ import { resourceIdNameMap } from '../constants/resourceMap.js';
 // 对照 GamePages-Cqav9NJ6.js 的 jor / salesOfficeSummary：
 // ebrfvjt2 是订单结算表，最后一行是含寻单费用的净利润；ebrfvjt3 的
 // .progress > span 是未格式化的「可用库存/需求」。寻单中的卡片没有结算表。
-// 当前需求读取 DOM 与已有资源常量。交付按钮只改变视觉位置，不移动 React 节点、
+// 当前需求读取 DOM 与已有资源常量。品质选项和交付按钮只改变视觉位置，不移动 React 节点、
 // 不模拟点击、不访问 React 私有属性。汇总/寻优仅 GET；交付由用户点击原按钮完成。
 const MODULE_KEY = 'salesOfficeHelper';
 const PANEL_ID = 'sc-sales-office-helper';
 const SLOT_ATTR = 'data-sc-sales-office-slot';
+const QUALITY_ATTR = 'data-sc-sales-office-quality';
+const NUMBER_ATTR = 'data-sc-sales-office-number';
 const TABLE_SELECTOR = 'table.ebrfvjt2';
 const SUMMARY_SELECTOR = '.exewzot8:not(#sc-sales-office-helper)';
 let observer = null;
@@ -24,7 +26,6 @@ let geometryStyle = null;
 let orders = [];
 const pending = new Map();
 const slots = new Map();
-let nextSlot = 0;
 let job = null;
 let generation = 0;
 let snapshotSignature = '';
@@ -88,9 +89,16 @@ function readOrders() {
         const profitText = table.querySelector('tbody > tr:last-child > td[colspan="2"]')?.textContent.trim() || '';
         // 按原生负号分类，保留 (-) $0 这类四舍五入后仍然亏损的订单。
         const validProfit = /^(?:\(-\)\s*)?\$\s*[\d\s.,\u00a0\u202f\u0660-\u0669\u06f0-\u06f9\u066b\u066c]+$/.test(profitText);
+        // 条款和结算表分居同一张订单卡片的两栏。只接管能唯一对应本单的原生选项。
+        const card = row.parentElement?.parentElement;
+        const sections = card?.querySelectorAll('.ebrfvjt1');
+        const terms = sections?.length === 1 && card.querySelectorAll(TABLE_SELECTOR).length === 1 ? sections[0] : null;
+        const options = terms?.querySelectorAll('label > input[type="checkbox"]');
         return {
             row,
-            card: row.parentElement?.parentElement,
+            card,
+            heading: terms?.querySelector('h3') || row.querySelector('.ebrfvjt0 > h3'),
+            quality: options?.length === 1 ? options[0] : null,
             controls,
             requirements,
             profitText,
@@ -184,23 +192,29 @@ function addStyle() {
         #${PANEL_ID} .sc-sales-office-copy button { margin:0; min-width:0; padding:7px 8px; white-space:normal; font-size:13px; }
         #${PANEL_ID} select { color:inherit; background:transparent; border:1px solid #888; padding:6px; max-width:100%; }
         #${PANEL_ID} select option { color:#222; background:#fff; }
-        #${PANEL_ID} .sc-sales-office-orders { display:grid; grid-template-columns:repeat(auto-fill,minmax(135px,1fr)); gap:10px; }
-        #${PANEL_ID} .sc-sales-office-order { min-width:0; border-top:3px solid var(--sc-so-profit,#388e3c); padding-top:6px; }
+        #${PANEL_ID} .sc-sales-office-orders { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(105px,100%),1fr)); gap:6px; }
+        #${PANEL_ID} .sc-sales-office-order { display:flex; flex-direction:column; min-width:0; border-top:3px solid var(--sc-so-profit,#388e3c); padding-top:3px; }
         #${PANEL_ID} .sc-sales-office-order[data-group="loss"] { border-color:var(--sc-so-loss,#c83b3b); }
         #${PANEL_ID} .sc-sales-office-order[data-group="unknown"] { border-color:#888; }
-        #${PANEL_ID} .sc-sales-office-label { height:38px; font-weight:bold; overflow-wrap:anywhere; }
+        #${PANEL_ID} .sc-sales-office-label { min-height:18px; margin-bottom:auto; font-size:12px; font-weight:bold; text-align:center; overflow-wrap:anywhere; }
+        #${PANEL_ID} .sc-sales-office-quality { height:32px; display:flex; align-items:center; justify-content:center; font-size:12px; }
         #${PANEL_ID} .sc-sales-office-slot { height:36px; display:flex; align-items:center; justify-content:center;
-            border:1px dashed #8888; border-radius:4px; margin-top:4px; }
+            box-sizing:border-box; border:1px dashed #8888; border-radius:4px; margin-top:2px; }
         #${PANEL_ID} .sc-sales-office-status { min-height:20px; margin-top:8px; font-size:12px; overflow-wrap:anywhere; }
         #${PANEL_ID} .sc-sales-office-result { margin-top:10px; max-height:360px; overflow:auto; }
         #${PANEL_ID} table { width:100%; border-collapse:collapse; font-size:12px; }
         #${PANEL_ID} th, #${PANEL_ID} td { padding:6px; text-align:left; border-bottom:1px solid #8885; }
         #${PANEL_ID} .sc-sales-office-result-note { margin:6px 0; }
-        button[${SLOT_ATTR}] { position:fixed!important; margin:0!important; box-sizing:border-box!important;
-            z-index:901!important; min-width:0!important; max-width:none!important; padding:6px!important; }
+        h3[${NUMBER_ATTR}]::before { content:"#" attr(${NUMBER_ATTR}); margin-inline-end:0.4em; }
+        button[${SLOT_ATTR}], label[${QUALITY_ATTR}] { position:fixed!important; margin:0!important; box-sizing:border-box!important;
+            z-index:901!important; min-width:0!important; max-width:none!important; }
+        label[${QUALITY_ATTR}] { display:flex!important; align-items:center; justify-content:center; padding:0!important;
+            font-size:0!important; line-height:1.3; cursor:pointer; }
+        label[${QUALITY_ATTR}] > input { width:16px; height:16px; margin:0 6px 0 0!important; cursor:inherit; }
+        label[${QUALITY_ATTR}]::after { content:"高品质优先"; content:"高品质优先" / ""; font-size:13px; }
+        button[${SLOT_ATTR}] { padding:6px!important; }
         button[${SLOT_ATTR}][data-sc-sales-office-wait] { pointer-events:none!important; }
-        @media(max-width:767px) { #${PANEL_ID} { padding:8px; } #${PANEL_ID} .sc-sales-office-header { flex-wrap:wrap; gap:4px; }
-            #${PANEL_ID} .sc-sales-office-orders { grid-template-columns:repeat(auto-fill,minmax(115px,1fr)); } }
+        @media(max-width:767px) { #${PANEL_ID} { padding:8px; } #${PANEL_ID} .sc-sales-office-header { flex-wrap:wrap; gap:4px; } }
     `;
     geometryStyle = document.createElement('style');
     geometryStyle.id = 'sc-sales-office-geometry';
@@ -264,10 +278,11 @@ function setText(element, text) {
     if (element.textContent !== text) element.textContent = text;
 }
 
-function releaseButtons() {
-    docked.forEach(({ button }) => {
-        button.removeAttribute(SLOT_ATTR);
-        button.removeAttribute('data-sc-sales-office-wait');
+function releaseControls() {
+    slots.forEach(({ heading }) => heading?.removeAttribute(NUMBER_ATTR));
+    docked.forEach(({ attr }, control) => {
+        control.removeAttribute(attr);
+        if (attr === SLOT_ATTR) control.removeAttribute('data-sc-sales-office-wait');
     });
     docked.clear();
     if (geometryStyle) geometryStyle.textContent = '';
@@ -278,9 +293,9 @@ function hasDialog() {
         .some(dialog => dialog.getClientRects().length > 0);
 }
 
-function canDock(button) {
-    // 固定定位不能跨越 transform/filter/contain 形成的包含块；遇到这种布局保留原按钮。
-    for (let element = button.parentElement; element; element = element.parentElement) {
+function canDock(control) {
+    // 固定定位不能跨越 transform/filter/contain 形成的包含块；遇到这种布局保留原控件。
+    for (let element = control.parentElement; element; element = element.parentElement) {
         const css = getComputedStyle(element);
         if (css.display === 'none' || css.visibility === 'hidden' ||
             (css.transform && css.transform !== 'none') || (css.filter && css.filter !== 'none') ||
@@ -301,21 +316,25 @@ function layout() {
     panel.style.setProperty('--sc-so-profit', dark ? '#81c784' : '#388e3c');
     panel.style.setProperty('--sc-so-loss', dark ? '#ef9a9a' : '#c83b3b');
     const rules = [];
-    docked.forEach(({ button, slot }, id) => {
+    // 先恢复上次被遮挡的控件，再统一测量，避免逐单读写触发反复布局。
+    docked.forEach(({ attr, id }, control) => {
+        if (control.getAttribute(attr) !== id) control.setAttribute(attr, id);
+    });
+    docked.forEach(({ attr, id, slot }) => {
         const rect = slot.getBoundingClientRect();
-        button.setAttribute(SLOT_ATTR, id);
-        rules.push(`button[${SLOT_ATTR}="${id}"] { left:${rect.left}px!important; top:${rect.top}px!important; width:${rect.width}px!important; height:${rect.height}px!important; }`);
+        rules.push(`[${attr}="${id}"] { left:${rect.left}px!important; top:${rect.top}px!important; width:${rect.width}px!important; height:${rect.height}px!important; }`);
     });
     const css = rules.join('\n');
     if (geometryStyle.textContent !== css) geometryStyle.textContent = css;
-    // 祖先 stacking context 也可能把按钮压在面板下面；不能留下看似可交付的空槽。
-    docked.forEach(({ button, slot }) => {
-        const rect = button.getBoundingClientRect();
-        if (rect.bottom <= 0 || rect.top >= innerHeight || rect.right <= 0 || rect.left >= innerWidth) return;
-        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-        if (!hit || !button.contains(hit)) {
-            button.removeAttribute(SLOT_ATTR);
-            setText(slot, '请使用原订单按钮');
+    // 祖先层叠上下文可能遮挡控件。恢复原位置，滚动后重新判断。
+    docked.forEach(({ attr, slot, fallback }, control) => {
+        const rect = control.getBoundingClientRect();
+        // 滚到视口边缘时只检测可见部分，不能把屏幕外的中心点当成被遮挡。
+        const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right);
+        const top = Math.max(0, rect.top), bottom = Math.min(innerHeight, rect.bottom);
+        if (right > left && bottom > top && !control.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))) {
+            control.removeAttribute(attr);
+            setText(slot, fallback);
         } else setText(slot, '');
     });
 }
@@ -397,7 +416,7 @@ function scan() {
     });
     if (!panel?.isConnected && orders.length) {
         invalidateCalculation('页面已刷新，请重新计算。');
-        releaseButtons();
+        releaseControls();
         resizeObserver?.disconnect();
         slots.clear();
         createPanel();
@@ -405,7 +424,14 @@ function scan() {
     if (!panel) return;
     const summary = document.querySelector(SUMMARY_SELECTOR);
     if (summary && summary.nextElementSibling !== panel) summary.after(panel);
-    releaseButtons();
+    releaseControls();
+    const grid = panel.querySelector('.sc-sales-office-orders');
+    // 全部卡片重建时没有可沿用的位置。部分订单离开时仍保留空位，防止下一单补位被误点。
+    if (slots.size && orders.length && !orders.some(order => slots.has(order.row))) {
+        invalidateCalculation('订单已刷新，请重新计算。');
+        grid.replaceChildren();
+        slots.clear();
+    }
     const hidden = hasDialog();
     panel.classList.toggle('sc-sales-office-hidden', hidden);
     const snapshot = aggregateRequirements();
@@ -421,38 +447,60 @@ function scan() {
         if (!entry) {
             const block = document.createElement('div');
             block.className = 'sc-sales-office-order';
-            block.innerHTML = '<div class="sc-sales-office-label"></div><div class="sc-sales-office-slot"></div>';
-            entry = { id: String(++nextSlot), block, slot: block.lastElementChild };
+            block.innerHTML = '<div class="sc-sales-office-label"></div><div class="sc-sales-office-quality"></div><div class="sc-sales-office-slot"></div>';
+            entry = { id: String(slots.size + 1), block, qualitySlot: block.querySelector('.sc-sales-office-quality'), slot: block.lastElementChild };
             slots.set(order.row, entry);
-            panel.querySelector('.sc-sales-office-orders').appendChild(block);
+            grid.appendChild(block);
         }
-        const { id, block, slot } = entry;
+        const { id, block, qualitySlot, slot } = entry;
+        entry.heading = order.heading;
+        if (!hidden) entry.heading?.setAttribute(NUMBER_ATTR, id);
         block.dataset.group = order.group || 'unknown';
-        block.title = order.requirements.map(item => `${resourceIdNameMap[item.id] || item.id || '?'} ×${item.required}`).join('、');
-        const label = order.button?.disabled ? '缺货' : order.group === 'loss' ? '亏损' : order.group === 'profit' ? '盈利／持平' : '利润未知';
-        setText(block.firstElementChild, `${id} · ${label} ${order.profitText}`);
-        setText(slot, pending.has(order.row) || !order.button ? '处理中' : '请使用原订单按钮');
-        if (order.button && !hidden && !pending.has(order.row)) {
-            if (canDock(order.button)) {
-                order.button.setAttribute(SLOT_ATTR, id);
-                docked.set(id, { button: order.button, slot });
-                setText(slot, '');
-            } else {
-                unsafeLayout = true;
-            }
+        const goods = order.requirements.map(item => `${resourceIdNameMap[item.id] || item.id || '?'} ×${item.required}`).join('、');
+        const profit = order.group ? order.profitText.replace(/^\(-\)\s*/, '−') : '利润未知';
+        const status = order.group === 'loss' ? '亏损' : order.group === 'profit' ? '盈利／持平' : '利润未知';
+        block.title = `#${id} ${goods} · ${status} ${order.profitText}`;
+        const label = block.firstElementChild;
+        if (label.style.minHeight) label.style.removeProperty('min-height');
+        setText(label, `#${id} ${order.button?.disabled ? '缺货 ' : ''}${profit}`);
+        const busy = pending.has(order.row) || !order.button;
+        setText(qualitySlot, '');
+        setText(slot, busy ? '处理中' : '');
+        if (busy || hidden) return;
+        const buttonFallback = '请使用原订单按钮';
+        if (!canDock(order.button)) {
+            unsafeLayout = true;
+            setText(slot, buttonFallback);
+            return;
+        }
+        docked.set(order.button, { id, attr: SLOT_ATTR, slot, fallback: buttonFallback });
+        const qualityLabel = order.quality?.parentElement;
+        const qualityFallback = '请在原订单设置品质';
+        if (qualityLabel && qualityLabel.control === order.quality && canDock(qualityLabel)) {
+            docked.set(qualityLabel, { id, attr: QUALITY_ATTR, slot: qualitySlot, fallback: qualityFallback });
+        } else {
+            setText(qualitySlot, qualityFallback);
         }
     });
     // 保留已移除订单的占位，避免快速连点时下一笔突然补位。
     slots.forEach((entry, row) => {
-        if (!orders.some(order => order.row === row)) {
-            setText(entry.block.firstElementChild, `${entry.id} · 订单已移除`);
-            setText(entry.slot, '—');
-        }
+        if (orders.some(order => order.row === row)) return;
+        const label = entry.block.firstElementChild;
+        const removed = `#${entry.id} 已移除`;
+        if (label.textContent === removed) return;
+        // 长金额可能换行。保留原高度，避免相邻的交付按钮在连点时向上跳。
+        const height = label.getBoundingClientRect().height;
+        if (height) label.style.minHeight = `${height}px`;
+        entry.block.dataset.group = 'unknown';
+        entry.block.title = removed;
+        setText(label, removed);
+        setText(entry.qualitySlot, '');
+        setText(entry.slot, '—');
     });
     // 寻优已包含高/低品质两种选择，用户照方案切品质无需作废；库存或订单变化才作废。
     const signature = JSON.stringify(orders.map(order => [slots.get(order.row)?.id, order.requirements, !!order.button]));
     const profits = JSON.stringify(orders.map(order => order.profitText));
-    const qualities = JSON.stringify(orders.map(order => order.card?.querySelector('input[type="checkbox"]')?.checked));
+    const qualities = JSON.stringify(orders.map(order => order.quality?.checked));
     if (snapshotSignature && (signature !== snapshotSignature ||
         (profits !== profitSignature && qualities === qualitySignature))) invalidateCalculation('订单、库存或成本已变化，请重新计算。');
     snapshotSignature = signature;
@@ -550,11 +598,12 @@ async function loadSalesData(owner, all, requireCost) {
     const currentDom = readOrders();
     const fingerprint = entries => entries.map(entry => `${entry.kind}:${entry.amount}`).sort().join('|');
     if (currentSales.length !== currentDom.length || currentSales.some((order, index) =>
+        !slots.has(currentDom[index].row) ||
         fingerprint(order.resources) !== fingerprint(currentDom[index].requirements.map(entry => ({ kind: entry.id, amount: entry.required }))))) {
         throw new Error('当前页面与订单数据尚未同步，请刷新大楼后重试。');
     }
     for (let index = 0; index < currentSales.length; index++) {
-        currentSales[index].displayNumber = slots.get(currentDom[index].row)?.id || currentSales[index].ordinal;
+        currentSales[index].displayNumber = slots.get(currentDom[index].row).id;
     }
     // 请求期间仍可能切公司；双端核对身份，旧请求的结果不进入面板或剪贴板。
     const finalAuth = await getData(owner, '/api/v3/companies/auth-data/');
@@ -591,11 +640,11 @@ function showOptimization(result, data) {
         const link = document.createElement('a');
         const prefix = location.pathname.match(/^(\/[a-z]{2}(?:-[a-z]+)?)\/b\//)?.[1] || '';
         link.href = `${prefix}/b/${step.order.buildingId}/`;
-        link.textContent = `${index + 1}. ${step.order.buildingName} · 第 ${step.order.displayNumber || step.order.ordinal} 单`;
+        link.textContent = `第${index + 1}步 · ${step.order.buildingName} #${step.order.displayNumber || step.order.ordinal}`;
         identity.appendChild(link);
         const details = document.createElement('div');
         details.textContent = step.order.resources.map(resource => `${resourceIdNameMap[resource.kind] || `#${resource.kind}`} ×${resource.amount}`).join('、');
-        details.title = `订单 #${step.order.id}；` + step.deliveries.map(entry => `${resourceIdNameMap[entry.kind] || entry.kind} Q${entry.quality} ×${entry.amount}`).join('、');
+        details.title = `订单 ID ${step.order.id}；` + step.deliveries.map(entry => `${resourceIdNameMap[entry.kind] || entry.kind} Q${entry.quality} ×${entry.amount}`).join('、');
         identity.appendChild(details);
         const quality = document.createElement('td');
         quality.textContent = step.lowestQualityFirst ? '低品质（取消勾选）' : '高品质（勾选）';
@@ -606,7 +655,7 @@ function showOptimization(result, data) {
     });
     block.appendChild(table);
     const hint = document.createElement('p');
-    hint.textContent = '按当前库存及成本估算，已扣寻单费用。请按顺序设置原订单的品质选项并交付；快速同时提交时，实际取货顺序可能不同。';
+    hint.textContent = '按当前库存及成本估算，已扣寻单费用。请根据建议手动设置品质，并按推荐顺序逐笔点击交付。建议等待上一笔交付成功后再操作下一笔。';
     block.appendChild(hint);
 }
 
@@ -704,14 +753,13 @@ function destroy() {
     window.removeEventListener('scroll', scheduleLayout, true);
     window.removeEventListener('storage', onStorage);
     window.visualViewport?.removeEventListener('resize', scheduleLayout);
-    releaseButtons();
+    releaseControls();
     panel?.remove();
     style?.remove();
     geometryStyle?.remove();
     panel = style = geometryStyle = null;
     orders = [];
     slots.clear();
-    nextSlot = 0;
     snapshotSignature = '';
     profitSignature = qualitySignature = '';
     resultVisible = false;
