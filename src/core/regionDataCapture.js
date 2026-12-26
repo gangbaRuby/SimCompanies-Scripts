@@ -1,4 +1,22 @@
 import { RegionData } from '../features/regionData.js';
+import { getRealmIdFromLink } from './storage.js';
+
+const restaurantListeners = new Set();
+let refreshRestaurantContext = () => null;
+
+export function refreshRestaurantCapture() {
+    return refreshRestaurantContext();
+}
+
+export function subscribeRestaurantCapture(listener) {
+    restaurantListeners.add(listener);
+}
+
+function notifyRestaurants(event) {
+    for (const listener of restaurantListeners) {
+        try { listener(event); } catch { /* 统计功能不能中断游戏请求。 */ }
+    }
+}
 
 // 首屏通知可能早于地图挂载。只公开已经过代次、领域和公司校验的身份。
 // undefined 表示本页尚未观察到身份查询，null 表示查询中或身份已失效。
@@ -23,7 +41,7 @@ function publishIdentity(owner) {
 
 // 仅消费已有响应；不发请求、不续期完整缓存、不接管主动更新或失败备用流程。
 // 明确无高管时使用零加成；首次计算数据在内存收齐后保存，不把残缺响应当作零值。
-export function installRegionDataCapture() {
+export function installRegionDataCapture({ onBuildings } = {}) {
     const marker = '__scRegionDataCaptureInstalled';
     if (window[marker]) return;
     window[marker] = true;
@@ -32,6 +50,11 @@ export function installRegionDataCapture() {
     let identity = null;
     let identityEpoch = 0;
     let lastIdentitySequence = 0;
+    let pendingRestaurantBuildings = null;
+    const pendingRestaurantRuns = new Map();
+    let lastRestaurantBuildingsOrder = 0;
+    let restaurantOwner = null;
+    let restaurantBuildingsLoaded = false;
     const latestChallengeStarts = new Map();
     let pendingData = null;
     const pendingSwitches = new Set();
@@ -64,6 +87,46 @@ export function installRegionDataCapture() {
         return pendingSwitches.size === 0 ? identity : null;
     }
 
+    function sameRestaurantOwner(a, b) {
+        return a === b || !!(a && b && a.realmId === b.realmId &&
+            a.companyId === b.companyId && a.challengeStart === b.challengeStart);
+    }
+
+    function setRestaurantOwner(owner) {
+        if (sameRestaurantOwner(owner, restaurantOwner)) return;
+        restaurantOwner = owner;
+        restaurantBuildingsLoaded = false;
+        notifyRestaurants({ type: 'identity', owner });
+    }
+
+    refreshRestaurantContext = () => {
+        let owner = readIdentity();
+        // 已观察到身份查询或切换后，等待本次结果，不恢复切换前的缓存身份。
+        if (!owner && lastIdentitySequence !== 0) {
+            setRestaurantOwner(null);
+            return null;
+        }
+        const realmId = owner?.realmId ?? getRealmIdFromLink();
+        const cached = readCache(realmId);
+        const challengeStart = typeof cached?.challengeStart === 'string' && Number.isFinite(Date.parse(cached.challengeStart))
+            ? new Date(cached.challengeStart).toISOString() : null;
+        if (!owner && cached?.realmId === realmId && validRealm(realmId) && validId(cached.companyId) &&
+            typeof cached.company === 'string' && cached.company.trim() && (realmId !== 2 || challengeStart)) {
+            // 仅餐馆统计复用既有公司缓存；领域计算的 readIdentity/merge 校验保持原样。
+            owner = { realmId, companyId: cached.companyId, company: cached.company, challengeStart };
+        }
+        setRestaurantOwner(owner);
+        if (owner && !restaurantBuildingsLoaded && cached?.realmId === owner.realmId &&
+            cached.companyId === owner.companyId && (owner.realmId !== 2 || challengeStart === owner.challengeStart) &&
+            Array.isArray(cached.buildings) && !cached.buildings.some(building =>
+                building?.companyId != null && Number(building.companyId) !== owner.companyId)) {
+            restaurantBuildingsLoaded = true;
+            // 缓存没有独立的建筑时间戳，以 0 初始化，不能覆盖已保存的较新建筑响应。
+            notifyRestaurants({ type: 'buildings', owner, data: cached.buildings, requestedAt: 0, cached: true });
+        }
+        return restaurantOwner;
+    };
+
     function classify(input, method) {
         try {
             const raw = typeof input === 'string' ? input : input?.url || input?.href;
@@ -81,6 +144,11 @@ export function installRegionDataCapture() {
             }
             if (verb !== 'GET') return null;
             if (/^\/api\/v3\/companies\/auth-data\/?$/.test(path)) return route({ type: 'auth' });
+            if (/^\/api\/v2\/companies\/me\/buildings\/?$/.test(path)) return route({ type: 'buildings' });
+            if ((match = path.match(/^\/api\/v2\/companies\/buildings\/(\d+)\/restaurant-runs\/?$/)) &&
+                validId(Number(match[1]))) {
+                return route({ type: 'restaurantRuns', buildingId: Number(match[1]) });
+            }
             if ((match = path.match(/^\/api\/v3\/companies-by-company\/([012])\/[^/]+\/?$/))) {
                 return route({ type: 'company', realmId: Number(match[1]) });
             }
@@ -107,8 +175,11 @@ export function installRegionDataCapture() {
             identity = null;
             publishIdentity(null);
             pendingData = null;
+            pendingRestaurantBuildings = null;
+            pendingRestaurantRuns.clear();
             identityEpoch++;
             lastIdentitySequence = order;
+            setRestaurantOwner(null);
         }
         if (route.type === 'sync' || route.type === 'restart') {
             pendingSwitches.add(order);
@@ -116,10 +187,19 @@ export function installRegionDataCapture() {
         }
         const owner = readIdentity();
         const realmId = route.realmId ?? owner?.realmId;
-        return { ...route, order, epoch: identityEpoch, owner, duringSwitch,
+        const request = { ...route, order, epoch: identityEpoch, owner, duringSwitch,
             // 完整刷新已保存更新快照时，不再用更早发出的局部响应覆盖它。
             cacheTimestamp: readCache(realmId)?.timestamp,
             authTimestamps: route.type === 'auth' ? [0, 1, 2].map(realm => readCache(realm)?.timestamp) : null };
+        if (route.type === 'buildings' || route.type === 'restaurantRuns') {
+            request.requestedAt = Date.now();
+            request.restaurantOwner = refreshRestaurantContext();
+        }
+        if (route.type === 'restaurantRuns') {
+            if (request.restaurantOwner) startRestaurantRuns(request, request.restaurantOwner);
+            else if (canWaitForRestaurantIdentity(request)) pendingRestaurantRuns.set(order, { request });
+        }
+        return request;
     }
 
     function merge(request, realmId, fields, companyId = null) {
@@ -179,6 +259,31 @@ export function installRegionDataCapture() {
         lastApplied.set(key, request.order);
     }
 
+    function receiveRestaurantBuildings(request, data, owner) {
+        if (!owner || request.epoch !== identityEpoch || request.duringSwitch ||
+            request.order < lastRestaurantBuildingsOrder) return;
+        if (request.restaurantOwner && !sameRestaurantOwner(request.restaurantOwner, owner)) return;
+        if (data.some(building => building?.companyId != null && Number(building.companyId) !== owner.companyId)) return;
+        lastRestaurantBuildingsOrder = request.order;
+        restaurantBuildingsLoaded = true;
+        notifyRestaurants({ type: 'buildings', owner, data, requestedAt: request.requestedAt });
+    }
+
+    function canWaitForRestaurantIdentity(request) {
+        return request.epoch === identityEpoch && !request.duringSwitch &&
+            lastIdentitySequence !== 0 && request.order > lastIdentitySequence;
+    }
+
+    function startRestaurantRuns(request, owner) {
+        const { buildingId, order } = request;
+        notifyRestaurants({ type: 'runsStart', owner, buildingId, order });
+    }
+
+    function receiveRestaurantRuns(request, data, owner) {
+        const { buildingId, order, requestedAt } = request;
+        notifyRestaurants({ type: 'runsEnd', owner, buildingId, order, requestedAt, data });
+    }
+
     function handleResponse(request, data) {
         try {
             if (request.type === 'auth' || request.type === 'sync') {
@@ -202,6 +307,17 @@ export function installRegionDataCapture() {
                     executivesUnavailable: auth.realmId === 2 || data.levelInfo?.capabilities?.executives === false };
                 lastIdentitySequence = request.order;
                 publishIdentity(identity);
+                refreshRestaurantContext();
+                if (pendingRestaurantBuildings) {
+                    const pending = pendingRestaurantBuildings;
+                    pendingRestaurantBuildings = null;
+                    receiveRestaurantBuildings(pending.request, pending.data, identity);
+                }
+                for (const { request: pending, data } of pendingRestaurantRuns.values()) {
+                    if (pending.finished) receiveRestaurantRuns(pending, data, identity);
+                    else startRestaurantRuns(pending, identity);
+                }
+                pendingRestaurantRuns.clear();
                 // sync 仅用于隔离切换中的响应，不扩大此次数据截取范围。
                 if (request.type === 'sync') return;
                 merge(request, auth.realmId, {
@@ -211,6 +327,17 @@ export function installRegionDataCapture() {
                     acceleration: Number.isFinite(data.levelInfo?.acceleration?.multiplier)
                         ? data.levelInfo.acceleration.multiplier : undefined
                 }, auth.companyId);
+            } else if (request.type === 'buildings') {
+                if (!Array.isArray(data)) return;
+                const owner = refreshRestaurantContext();
+                if (owner) {
+                    receiveRestaurantBuildings(request, data, owner);
+                } else if (canWaitForRestaurantIdentity(request) &&
+                    request.order > (pendingRestaurantBuildings?.request.order ?? 0)) {
+                    // 建筑列表与本页身份同时加载时，等身份成功确认后交给统计模块。
+                    pendingRestaurantBuildings = { request, data };
+                }
+                onBuildings?.(data);
             } else if (request.type === 'company') {
                 const info = data?.companyPublicInfo;
                 const owner = request.owner;
@@ -272,7 +399,16 @@ export function installRegionDataCapture() {
         if (pendingSwitches.delete(request.order)) {
             RegionData.setUpdateSuspended(pendingSwitches.size > 0);
         }
-        if (data !== undefined) handleResponse(request, data);
+        if (request.type === 'restaurantRuns') {
+            if (request.epoch !== identityEpoch || request.duringSwitch) return;
+            const owner = refreshRestaurantContext();
+            if (owner && (!request.restaurantOwner || sameRestaurantOwner(owner, request.restaurantOwner))) {
+                receiveRestaurantRuns(request, data, owner);
+            } else if (pendingRestaurantRuns.has(request.order)) {
+                if (Array.isArray(data)) pendingRestaurantRuns.get(request.order).data = data;
+                else pendingRestaurantRuns.delete(request.order);
+            }
+        } else if (data !== undefined) handleResponse(request, data);
     }
 
     const originalFetch = window.fetch;

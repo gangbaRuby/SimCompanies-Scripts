@@ -2,14 +2,15 @@ import { normalizeBuildingKind } from '../constants/buildingMap.js';
 import { resourceIdNameMap } from '../constants/resourceMap.js';
 import { getRealmIdFromLink, getScopedKey } from '../core/storage.js';
 import { registerExportInfo } from '../core/exportInfo.js';
+import { findRestaurantMenuContainer, getRestaurantPageSlot } from '../utils/restaurantPageSections.js';
 
 // ======================
 // 餐馆备货提醒（插入式表格 + 全部餐馆合计 + 品质明细 + 详细设置）
 // ----------------------
 // 识别方式：从 URL 提取 /b/<id>，在捕获的 buildings 数据（requestHooks 存储的
 // SimcompaniesRetailCalculation_<realm>.buildings）中查找 kind 为 18（兼容旧快照的 "r"） 的建筑。
-// 定位方式：找到 <label>菜单/Menu/Restaurant menu/菜單</label>，插入到其父元素末尾
-// （不依赖任何 CSS 类名）。
+// 定位方式：通过共用布局工具找到游戏原生菜单区域，挂载到独立的 stock 插槽，
+// 不查询收益面板，也不依赖其开关、节点或初始化顺序。
 // 数据：
 //   - 菜品列表：restaurantProperties.saladBar/mains/drinks（自带物品 kind id）
 //   - 消耗量（每 12 小时）= ceil( 等级 × 菜品系数 × 分区倍率 × LUXURY 因子 )，每日 ×2
@@ -26,13 +27,12 @@ import { registerExportInfo } from '../core/exportInfo.js';
 //   - 目标天数：差量 = max(0, ceil(日消耗 × 目标天数) − 库存)（默认 2）
 //   - 品质范围：每个菜单菜品 → 从 Qx 到 Qy（自动=不筛选）
 // 已知限制（模块失效时优先检查）：
-//   - 容器定位依赖 <label> 文案全等匹配；游戏若改文案，优先检查 MENU_LABELS。
+//   - 容器定位依赖 <label> 文案全等匹配；游戏若改文案，检查 restaurantPageSections.js。
 //   - 菜单数据来自 buildings 接口快照：页面内修改菜单后不会实时反映，
 //     需重新进入餐馆页（buildings 重新捕获）才更新。
 //   - 库存为 warehouseResources 接口快照，游戏切换页面重新请求时会自动刷新，并非实时递减。
 // ======================
 const RestaurantStockReminder = (function () {
-    const MENU_LABELS = ['菜单', 'Menu', 'Restaurant menu', '菜單'];
     const BLOCK_ATTR = 'data-sc-restaurant-menu';
     const STORAGE_REGION_KEY = (realmId) => `SimcompaniesRetailCalculation_${realmId}`;
     // 领域键遵循仓库 getScopedKey 规范：R<realmId>-SC-<名称>
@@ -223,18 +223,6 @@ const RestaurantStockReminder = (function () {
     function findRestaurant(buildings, buildingId) {
         if (!Array.isArray(buildings)) return null;
         return buildings.find(b => b && normalizeBuildingKind(b.kind) === 18 && String(b.id) === String(buildingId)) || null;
-    }
-
-    function findMenuContainer() {
-        const labels = document.querySelectorAll('label');
-        for (const label of labels) {
-            const text = label.textContent ? label.textContent.trim() : '';
-            if (MENU_LABELS.includes(text)) {
-                const container = label.parentElement;
-                if (container && container !== document.body) return container;
-            }
-        }
-        return null;
     }
 
     function dishName(kind) {
@@ -735,6 +723,7 @@ const RestaurantStockReminder = (function () {
         if (
             state.blockNode && state.blockNode.isConnected &&
             state.containerNode === container &&
+            state.blockNode.parentElement === container &&
             state.lastBuildingId === buildingId &&
             state.lastMenuJson === menuJson
         ) {
@@ -848,8 +837,8 @@ const RestaurantStockReminder = (function () {
                     return;
                 }
             });
-            container.appendChild(block);
         }
+        if (block.parentElement !== container) container.appendChild(block);
 
         state.blockNode = block;
         state.containerNode = container;
@@ -900,7 +889,8 @@ const RestaurantStockReminder = (function () {
             }
             if (changed) saveSettings(pruneSettings);
         }
-        const container = findMenuContainer();
+        const menu = findRestaurantMenuContainer();
+        const container = menu && getRestaurantPageSlot(menu, 'stock');
         if (!container) {
             removeBlock();
             return;

@@ -4,6 +4,7 @@ import './features/paQuestAnswers.js';
 import './features/pageObserver.js';
 import './features/landscapeIdleBuildingHighlight.js';
 import './features/restaurantStockReminder.js';
+import './features/restaurantStats.js';
 import './features/buildingUpgradeMaterialCopy.js';
 import './features/salesOfficeHelper.js';
 import './features/buildingAuctionLevelFilter.js';
@@ -262,9 +263,208 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
                 gap: 8px;
             }
 
+            #sc-restaurant-stats-menu {
+                display: none;
+            }
+            .show-restaurant-stats #main-menu-container,
+            .show-restaurant-stats #secondary-menu-container,
+            .show-restaurant-stats #backup-menu-container,
+            .show-restaurant-stats .sc-panel-info {
+                display: none;
+            }
+            .show-restaurant-stats #sc-restaurant-stats-menu {
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
+                width: min(580px, calc(100vw - 40px));
+                font-size: 12px;
+            }
+            .sc-restaurant-page-panel {
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
+                min-width: 0;
+                max-width: 100%;
+                box-sizing: border-box;
+                margin-top: 10px;
+                padding: 8px 10px;
+                border-top: 1px dashed rgba(128, 128, 128, .5);
+                border-bottom: 1px dashed rgba(128, 128, 128, .5);
+                font-size: 12px;
+                line-height: 1.6;
+                --sc-restaurant-input-bg: transparent;
+            }
+            .sc-restaurant-stats .sc-restaurant-actions {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                gap: 6px;
+            }
+            .sc-restaurant-stats .sc-restaurant-history-only {
+                display: none;
+            }
+            .sc-restaurant-stats.sc-restaurant-history .sc-restaurant-history-only {
+                display: flex;
+            }
+            .sc-restaurant-stats.sc-restaurant-history .sc-restaurant-overview-only {
+                display: none;
+            }
+            .sc-restaurant-stats :is(select, input) {
+                min-width: 0;
+                max-width: 100%;
+                background: var(--sc-restaurant-input-bg, var(--sc-panel-bg, transparent));
+                color: inherit;
+                border: 1px solid GrayText;
+                border-radius: 3px;
+                padding: 4px;
+                font: inherit;
+            }
+            .sc-restaurant-stats .sc-restaurant-table-wrap {
+                min-width: 0;
+                max-width: 100%;
+                overflow-x: auto;
+            }
+            .sc-restaurant-stats table {
+                width: 100%;
+                border-collapse: collapse;
+                text-align: right;
+                color: inherit;
+            }
+            .sc-restaurant-stats :is(th, td) {
+                padding: 5px;
+                border-bottom: 1px solid rgba(128, 128, 128, .35);
+                white-space: nowrap;
+                font-variant-numeric: tabular-nums;
+            }
+            .sc-restaurant-stats :is(th, td):first-child,
+            .sc-restaurant-stats > .sc-restaurant-table-wrap :is(th, td):nth-child(2) {
+                text-align: left;
+            }
+            /* 页面可能单独给 th 设置左对齐。结算表逐列对齐，不影响详情里的菜单。 */
+            .sc-restaurant-stats > .sc-restaurant-table-wrap :is(th, td):nth-child(n+3) {
+                text-align: right;
+            }
+            .sc-restaurant-stats > .sc-restaurant-table-wrap :is(th, td):last-child {
+                text-align: center;
+            }
+            .sc-restaurant-stats .sc-restaurant-table-wrap th {
+                background-color: rgba(128, 128, 128, .10);
+                font-weight: 600;
+            }
+            .sc-restaurant-stats .sc-restaurant-name {
+                max-width: 140px;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+            .sc-restaurant-stats .sc-restaurant-history-link {
+                max-width: 130px;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                color: inherit;
+                border: 0;
+                padding: 0;
+                background: transparent;
+                text-decoration: underline;
+                cursor: pointer;
+                font: inherit;
+                vertical-align: middle;
+                white-space: nowrap;
+            }
+            .sc-restaurant-stats .sc-restaurant-status:empty {
+                display: none;
+            }
+            .sc-restaurant-stats .sc-restaurant-detail {
+                container: sc-restaurant-detail / inline-size;
+                min-width: 0;
+                padding: 8px;
+                border: 1px solid rgba(128, 128, 128, .35);
+                border-radius: 3px;
+                overflow-wrap: anywhere;
+                text-align: left;
+                font-variant-numeric: tabular-nums;
+            }
+            .sc-restaurant-stats .sc-restaurant-detail.sc-collapsed {
+                display: none;
+            }
+            .sc-restaurant-stats .sc-restaurant-detail > .sc-restaurant-actions {
+                justify-content: space-between;
+            }
+            .sc-restaurant-stats .sc-restaurant-detail p {
+                margin: 6px 0;
+                white-space: pre-wrap;
+            }
+            .sc-restaurant-stats .sc-restaurant-score > span {
+                white-space: nowrap;
+            }
+            .sc-restaurant-stats .sc-restaurant-score-arrow {
+                font-family: Arial, sans-serif;
+                vertical-align: .14em;
+            }
+            .sc-restaurant-stats .sc-restaurant-detail :is(th, td):nth-child(2) {
+                text-align: center;
+            }
+            .sc-restaurant-stats .sc-restaurant-detail :is(th, td):last-child {
+                text-align: right;
+            }
+            .sc-restaurant-stats .sc-restaurant-detail-metrics {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 4px 12px;
+            }
+            .sc-restaurant-stats .sc-restaurant-detail-metrics span {
+                white-space: nowrap;
+            }
+            .sc-restaurant-stats > .sc-restaurant-summaries {
+                display: none;
+            }
+            .sc-restaurant-stats.sc-restaurant-status-view > .sc-restaurant-table-wrap {
+                display: none;
+            }
+            .sc-restaurant-stats.sc-restaurant-status-view > .sc-restaurant-summaries:not(:empty) {
+                display: block;
+            }
+            .sc-restaurant-stats .sc-restaurant-summary {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 0 8px;
+                padding: 2px 5px;
+                overflow-wrap: anywhere;
+                line-height: 1.6;
+            }
+            .sc-restaurant-stats .sc-restaurant-finances {
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 4px 20px;
+                margin: 8px 0 12px;
+            }
+            @container sc-restaurant-detail (max-width: 359px) {
+                .sc-restaurant-stats .sc-restaurant-finances {
+                    grid-template-columns: 1fr;
+                }
+            }
+            @container sc-restaurant-detail (min-width: 700px) {
+                .sc-restaurant-stats .sc-restaurant-finances {
+                    grid-template-columns: repeat(4, minmax(0, 1fr));
+                }
+            }
+            .sc-restaurant-stats .sc-restaurant-finances div {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: baseline;
+                gap: 0 6px;
+                border-bottom: 1px solid rgba(128,128,128,.2);
+            }
+            .sc-restaurant-stats .sc-restaurant-finances dd {
+                margin: 0 0 0 auto;
+                text-align: right;
+            }
+
             /* 4. 子设置收起：带详细设置的功能开关仅在功能开启时展示设置内容 */
             .sc-toggle-item > .sc-toggle-sub.sc-collapsed {
                 display: none;
+            }
+            .sc-page-module-disabled {
+                display: none !important;
             }
         `;
             document.head.appendChild(style);
@@ -665,6 +865,8 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
             mainMenu.id = 'main-menu-container';
             const secondaryMenu = document.createElement('div');
             secondaryMenu.id = 'secondary-menu-container';
+            const restaurantMenu = document.createElement('div');
+            restaurantMenu.id = 'sc-restaurant-stats-menu';
 
             // 操作按钮
             const createActionButton = (text, type) => {
@@ -673,6 +875,11 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
                 btn.textContent = text;
                 btn.dataset.actionType = type;
                 return btn;
+            };
+
+            const refreshRestaurantStatsEntry = (enabled) => {
+                const entry = panelElement?.querySelector('[data-sc-restaurant-stats-entry]');
+                if (entry) entry.classList.toggle('sc-page-module-disabled', !enabled);
             };
 
             // PageAction操作按钮
@@ -697,8 +904,9 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
                     let config = {};
                     try { config = JSON.parse(stored); } catch (e) { }
 
-                    // 执行切换逻辑：如果当前不是 false，则设为 false；反之设为 true
-                    const newState = config[key] === false;
+                    // 收益统计首次点击时还没有保存值，按设置页显示的默认状态切换。
+                    const newState = key === 'restaurantStats' && config[key] === undefined
+                        ? !defaultEnabled : config[key] === false;
                     config[key] = newState;
 
                     localStorage.setItem(configKey, JSON.stringify(config));
@@ -738,6 +946,11 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
                     }
                     if (key === 'chatHistoryScroll') {
                         window.SC_Modules?.chatHistoryScroll?.refresh();
+                    }
+                    if (key === 'restaurantStats') {
+                        if (!newState) closeRestaurantMenu(content);
+                        refreshRestaurantStatsEntry(newState);
+                        window.SC_Modules?.restaurantStats?.setEnabled?.();
                     }
                 };
 
@@ -1106,6 +1319,28 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
                     };
                     return btn;
                 })(),
+                (() => {
+                    const btn = createActionButton('餐馆收益统计', 'restaurantStats');
+                    btn.dataset.scRestaurantStatsEntry = '';
+                    const enabled = typeof window.isPageModuleEnabled === 'function' &&
+                        window.isPageModuleEnabled('restaurantStats', false);
+                    btn.classList.toggle('sc-page-module-disabled', !enabled);
+                    btn.onclick = (e) => {
+                        e.stopPropagation();
+                        if (typeof window.isPageModuleEnabled === 'function' &&
+                            !window.isPageModuleEnabled('restaurantStats', false)) return;
+                        const stats = window.SC_Modules?.restaurantStats;
+                        if (!stats) return;
+                        content.classList.add('show-restaurant-stats');
+                        stats.init(restaurantMenu, () => {
+                            closeRestaurantMenu(content);
+                            adjustPanelPosition(content);
+                            btn.focus();
+                        });
+                        adjustPanelPosition(content);
+                    };
+                    return btn;
+                })(),
                 // createActionButton('MP-?%', 'mpShow'), // 2026-08 暂时隐藏：改为"备份插件设置"
                 (() => {
                     const btn = document.createElement('button');
@@ -1209,6 +1444,7 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
                 { type: 'toggle', key: 'chatBlock', label: '聊天室全局屏蔽', defaultEnabled: false, subContent: createChatBlockManageControls },
                 { type: 'toggle', key: 'landscapeHighlight', label: '地图空闲建筑高亮' },
                 { type: 'toggle', key: 'executivePoachingAlert', label: '地图高管被挖提醒' },
+                { type: 'toggle', key: 'restaurantStats', label: '餐馆收益统计', defaultEnabled: false },
                 { type: 'toggle', key: 'restaurantStock', label: '餐馆备货提醒' },
                 { type: 'toggle', key: 'buildingUpgradeMaterialCopy', label: '复制升级所需建材' },
                 { type: 'toggle', key: 'salesOfficeHelper', label: '销售办公室优化（测试中）' },
@@ -1278,6 +1514,7 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
 
             // 插件信息区块（初始用默认暗色，首次打开面板时refreshPanelTheme更新为正确主题色）
             const info = document.createElement('div');
+            info.className = 'sc-panel-info';
             info.style.cssText = `margin-top:10px;padding:8px;font-size:12px;line-height:1.5;color:#ccc;border-top:1px solid #555;`;
 
             const version = GM_info?.script?.version || '未知版本';
@@ -1506,7 +1743,7 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
             }, 500);
 
             mainMenu.appendChild(btnGroup);
-            content.append(mainMenu, secondaryMenu, backupMenu, info);
+            content.append(mainMenu, secondaryMenu, backupMenu, restaurantMenu, info);
             panel.append(trigger, content);
             return panel;
         };
@@ -1529,12 +1766,20 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
             panelThemeInited = true;
         };
 
+        const closeRestaurantMenu = (content) => {
+            if (!content.classList.contains('show-restaurant-stats')) return;
+            window.SC_Modules?.restaurantStats?.destroy();
+            content.classList.remove('show-restaurant-stats');
+            needsPositionRecalc = true;
+        };
+
         const togglePanel = (e) => {
             e.stopPropagation();
             const content = panelElement.querySelector('.SimcompaniesRetailCalculation-panel-content');
             const isCurrentlyVisible = content.style.display === 'block';
 
             if (isCurrentlyVisible) {
+                closeRestaurantMenu(content);
                 content.style.display = 'none';
                 return;
             }
@@ -1985,10 +2230,15 @@ import { registerExportInfo, downloadExportData, downloadSettingsData, parseSett
 
                 // 点击外部关闭面板
                 document.addEventListener('click', (e) => {
-                    if (!panelElement.contains(e.target)) {
-                        panelElement.querySelector('.SimcompaniesRetailCalculation-panel-content').style.display = 'none';
+                    // 菜单动作可能已移除按钮，使用点击发生时的传播路径。
+                    if (!e.composedPath().includes(panelElement)) {
+                        const content = panelElement.querySelector('.SimcompaniesRetailCalculation-panel-content');
+                        closeRestaurantMenu(content);
+                        content.style.display = 'none';
                     }
                 });
+                window.addEventListener('pagehide', () =>
+                    closeRestaurantMenu(panelElement.querySelector('.SimcompaniesRetailCalculation-panel-content')));
 
                 // 初始状态刷新
                 refreshStatus();

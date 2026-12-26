@@ -18,7 +18,17 @@ export const executiveCustomButton = (function () {
 
         const ACADEMY_BUCKETS = [0, 5, 10, 15, 20];
         const DIRECT_POINT_KEYS = ['coo', 'cfo', 'cmo', 'cto'];
-        const RESTAURANT_RATING_PER_CMO_POINT = 0.009;
+        const RESTAURANT_RATING_PER_CMO_POINT = 0.0075;
+        // 游戏按三位小数格式化加成，直接 toFixed 会把 0.0075 显示成 0.007。
+        const restaurantRatingFormat = new Intl.NumberFormat('zh-CN', {
+            minimumFractionDigits: 3, maximumFractionDigits: 3, useGrouping: false, signDisplay: 'always'
+        });
+
+        function formatRestaurantRating(baseSales, effCmo) {
+            // 与游戏一致，直接格式化有效点数的乘积，合计时不提前舍入。
+            const total = baseSales * 0.02 + effCmo * RESTAURANT_RATING_PER_CMO_POINT;
+            return restaurantRatingFormat.format(total);
+        }
 
         let executiveSettings = {
             calculationMode: 'detailed',
@@ -331,10 +341,9 @@ export const executiveCustomButton = (function () {
             const finalSalesText = (baseSalesVal + Math.floor(effCmo / 3)).toFixed(1) + '%';
 
             const baseRestaurantValue = baseSalesVal * 0.02;
-            const changeRestaurantValue = effCmo * RESTAURANT_RATING_PER_CMO_POINT;
-            const baseRestaurantText = '+' + baseRestaurantValue.toFixed(2);
-            const changeRestaurantText = '+' + changeRestaurantValue.toFixed(3);
-            const finalRestaurantText = '+' + (baseRestaurantValue + changeRestaurantValue).toFixed(3);
+            const baseRestaurantText = (baseRestaurantValue >= 0 ? '+' : '') + baseRestaurantValue.toFixed(2);
+            const changeRestaurantText = formatRestaurantRating(0, effCmo);
+            const finalRestaurantText = formatRestaurantRating(baseSalesVal, effCmo);
 
             const basePatentText = '6.25%';
             const changePatentText = '+' + (effCto * 0.0625).toFixed(2) + '%';
@@ -376,8 +385,8 @@ export const executiveCustomButton = (function () {
                     1. <strong>基础评级</strong>：基础销售速度 * 0.02<br>
                     2. <strong>高管加成</strong>：${pointSource(rawCmo, effCmo)}。<br>
                     3. <strong>计算公式</strong>：每 1 点有效 CMO 增加 ${RESTAURANT_RATING_PER_CMO_POINT} 餐馆评级。<br>
-                       <code>${effCmo} &times; ${RESTAURANT_RATING_PER_CMO_POINT} = +${changeRestaurantValue.toFixed(3)}</code> 评级提升。<br>
-                    4. <strong>最终结果</strong>：<code>${baseRestaurantText} + ${changeRestaurantValue.toFixed(3)} = ${finalRestaurantText}</code>。
+                       <code>${effCmo} &times; ${RESTAURANT_RATING_PER_CMO_POINT} = ${changeRestaurantText}</code> 评级提升。<br>
+                    4. <strong>最终结果</strong>：<code>${baseRestaurantText} + ${changeRestaurantText.slice(1)} = ${finalRestaurantText}</code>。
                 `,
                 patent: `
                     <strong>专利转化概率计算详情：</strong><br>
@@ -704,12 +713,11 @@ export const executiveCustomButton = (function () {
         function formatMetrics(effCoo, effCmo, effCto) {
             const base = readBaseNumbers();
             const adminPct = base.baseAdminVal * (1 - effCoo / 100) * 100;
-            const restaurant = base.baseSalesVal * 0.02 + effCmo * RESTAURANT_RATING_PER_CMO_POINT;
             const salesPct = base.baseSalesVal + Math.floor(effCmo / 3);
             const researchPct = effCto * 2;
             return {
                 adminText: adminPct.toFixed(2) + '%',
-                restaurantText: '+' + restaurant.toFixed(3),
+                restaurantText: formatRestaurantRating(base.baseSalesVal, effCmo),
                 salesText: salesPct.toFixed(1) + '%',
                 researchText: researchPct.toFixed(1) + '%'
             };

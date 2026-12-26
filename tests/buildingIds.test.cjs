@@ -191,7 +191,8 @@ test('交易所自动等级合并同类新旧快照，当前对象键 4 仍代�
 test('餐馆按实例 ID 查找，旧 r 与新 18 不影响品质设置的建筑编号', () => {
     const source = read('src/features/restaurantStockReminder.js');
     const start = source.indexOf('    function findRestaurant(');
-    const end = source.indexOf('    function findMenuContainer()', start);
+    const end = source.indexOf('    function dishName(', start);
+    assert.ok(start >= 0 && end > start, '应提取餐馆建筑查找函数');
     const api = load(source.slice(start, end), '{ findRestaurant }');
     const buildings = [{ id: 100, kind: 18 }, { id: 200, kind: 'r' }, { id: 300, kind: 19 }];
     assert.equal(api.findRestaurant(buildings, '100'), buildings[0]);
