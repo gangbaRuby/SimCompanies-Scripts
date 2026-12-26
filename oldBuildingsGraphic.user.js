@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SC背景图案替换+换回旧建筑图案
 // @namespace    https://github.com/gangbaRuby
-// @version      3.0.1
+// @version      3.0.2
 // @license      AGPL-3.0
 // @description  SC背景图案替换+换回旧建筑图案
 // @author       Rabbit House
@@ -51,6 +51,8 @@
     // HQ 主题管理：将配置中的 HQ 数据注入管理面板
     // ==========================================
     const HQManager = {
+        pendingReload: false,
+
         injectManifest() {
             if (Object.keys(this.getHqRows()).length > 0) return;
             if (!HQ_CONFIG || !Array.isArray(HQ_CONFIG.themes) || HQ_CONFIG.themes.length === 0) {
@@ -112,8 +114,14 @@
         },
 
         applyHqChange() {
-            clearTimeout(this._reloadTimer);
-            this._reloadTimer = setTimeout(() => location.reload(), 300);
+            this.pendingReload = true;
+            SCobgUIManager.showHqReloadNotice();
+        },
+
+        applyPendingHqChange() {
+            if (!this.pendingReload) return;
+            this.pendingReload = false;
+            location.reload();
         },
 
         getFallbackTierKey(level) {
@@ -140,14 +148,19 @@
             return null;
         },
 
+        getWholeThemeTarget(key) {
+            const row = this.getHqRows()[key];
+            const cfg = Settings.data[key];
+            if (!row || !cfg || !cfg.enabled || !cfg.target) return null;
+            const target = this.toLogicalPath(cfg.target);
+            // 只有配置中的完整总部主题交给游戏渲染；旧图和自定义链接沿用图片替换。
+            return target && (row.presets || []).some(preset =>
+                !preset.legacy && this.toLogicalPath(preset.url) === target
+            ) ? target : null;
+        },
+
         getReplacementForHqImage(hqImage, level) {
             const sources = this.getSourceThemes();
-            const getEnabledTarget = (key) => {
-                const cfg = Settings.data[key];
-                if (!cfg || !cfg.enabled || !cfg.target) return null;
-                const target = this.toLogicalPath(cfg.target);
-                return target && !this.isLegacyTargetPath(target) ? target : null;
-            };
 
             let fileName = null;
             let fallbackKey = null;
@@ -155,13 +168,7 @@
                 fileName = hqImage.split('/').pop().toLowerCase().replace(/\.(png|svg)$/, '');
             } else if (typeof hqImage === 'string' && hqImage === '') {
                 fallbackKey = this.getFallbackTierKey(level);
-                if (!fallbackKey) {
-                    for (const theme of sources) {
-                        const target = getEnabledTarget(theme.key);
-                        if (target) return target;
-                    }
-                    return null;
-                }
+                if (!fallbackKey) return null;
                 fileName = fallbackKey.toLowerCase().replace(/\.png$/, '');
             } else {
                 return null;
@@ -169,13 +176,7 @@
             for (const theme of sources) {
                 const baseKey = theme.key.toLowerCase().replace(/\.(png|svg)$/, '');
                 if (fileName === baseKey) {
-                    const target = getEnabledTarget(theme.key);
-                    if (target) return target;
-                }
-            }
-            if (fallbackKey) {
-                for (const theme of sources) {
-                    const target = getEnabledTarget(theme.key);
+                    const target = this.getWholeThemeTarget(theme.key);
                     if (target) return target;
                 }
             }
@@ -189,6 +190,7 @@
                 .replace(/\.[a-f0-9]+$/, '');
             const sources = this.getSourceThemes();
             for (const theme of sources) {
+                if (this.getWholeThemeTarget(theme.key)) continue;
                 const cfg = Settings.data[theme.key];
                 if (!cfg || !cfg.enabled || !cfg.target) continue;
                 const targetPath = this.toLogicalPath(cfg.target);
@@ -218,6 +220,7 @@
                         PATH_MAP = parsed.pathMap;
                         HQ_CONFIG = parsed.hqSettings || {};
                         HQManager.injectManifest();
+                        TileEdgeManager.injectManifest();
                         this.currentVersion = parsed.version || 0;
                         console.log(`[SC-Skin] 已加载本地配置缓存，当前数据版本: ${this.currentVersion}`);
                     }
@@ -253,6 +256,7 @@
                     PATH_MAP = remoteData.pathMap;
                     HQ_CONFIG = remoteData.hqSettings || {};
                     HQManager.injectManifest();
+                    TileEdgeManager.injectManifest();
                     this.currentVersion = remoteVersion;
 
                     // ==========================================
@@ -297,9 +301,13 @@
     // 2. Settings 模块 (数据管理中心)
     // ==========================================
     const Settings = {
+        tileEdgeModeKey: 'sc-tile-edges', // 与图片设置一起导入、导出
         data: {}, // 存储用户的自定义设置 { "power_plant_tier01.png": { enabled: true, target: "url" } }
         allKeys: [], // 存储所有在 UI_MANIFEST 中定义的图片 key
         _keyMap: null, // 缓存：baseKey.toLowerCase() -> key
+        _environmentKeys: new Set(), // 道路和地块按目录及形状匹配
+        _resourcePaths: new Map(), // 游戏新旧图标路径 → 同一个设置键
+        _resourceKeys: new Set(),
         _presetMap: null, // 缓存：预设文件名 -> key，用于匹配游戏当前已带季节后缀的图片
 
         /** 从 localStorage 加载用户设置（不刷新 key 列表） */
@@ -317,10 +325,42 @@
             }
         },
 
+        isTileEdgeKey(key) {
+            return /^concrete-frozen-(?:back|front)-(?:left|right)\.png$/.test(key);
+        },
+
+        isModified(key) {
+            return Object.prototype.hasOwnProperty.call(this.data, key)
+                || (this.isTileEdgeKey(key) && TileEdgeManager.getMode().mode !== 'follow');
+        },
+
+        isEnabled(key) {
+            if (!this.isTileEdgeKey(key)) return !!this.data[key]?.enabled;
+            const side = key.slice('concrete-frozen-'.length, -4);
+            return !!TileEdgeManager.getUniformProfile()?.[TileEdgeManager.sides.indexOf(side)];
+        },
+
+        resourcePath(url) {
+            const path = url.split(/[?#]/, 1)[0];
+            const match = path.match(/(?:^|\/)(images\/resources?\/.+)$/i);
+            return match ? match[1].toLowerCase().replace(/\.[a-f0-9]+(?=\.(?:png|svg)$)/, '') : null;
+        },
+
+        // 地图按建筑等级选图，活动时可能用普通 PNG 或 -active.png 作为视频占位图。
+        buildingKey(url, video = false) {
+            const path = url.split(/[?#]/, 1)[0].toLowerCase();
+            const asset = path.match(/(?:^|\/)(images\/buildings\/(?:production|sales|seasonal)\/([^/]+?))(-active)?(?:\.[a-f0-9]+)?\.(png|webm|mov)$/);
+            if (!asset || (video ? !asset[3] || asset[4] === 'png' : asset[4] !== 'png')) return null;
+            const key = this._keyMap?.get(asset[2]);
+            return key && PATH_MAP[key]?.toLowerCase() === asset[1] + '.png' ? key : null;
+        },
+
         /** 从 UI_MANIFEST 重新提取所有图片 key */
         refreshKeys() {
             this.allKeys = [];
             this._presetMap = new Map();
+            this._resourcePaths = new Map();
+            this._resourceKeys = new Set();
             const normalizeBase = (filename) => filename.toLowerCase().replace(/\.(png|svg)$/, '').replace(/\.[a-f0-9]+$/, '');
             const traverse = (obj) => {
                 for (let k in obj) {
@@ -329,9 +369,16 @@
                         this.allKeys.push(k);
                     }
                     if (value && typeof value === 'object') {
-                        if (Array.isArray(value.presets)) {
+                        if (Array.isArray(value.presets) && !this.isTileEdgeKey(k)) {
+                            const resource = this.resourcePath(PATH_MAP[k] || '');
+                            if (resource) {
+                                this._resourceKeys.add(k);
+                                this._resourcePaths.set(resource, k);
+                            }
                             for (const preset of value.presets) {
                                 if (preset && preset.url) {
+                                    const alias = resource && this.resourcePath(preset.url);
+                                    if (alias && !this._resourcePaths.has(alias)) this._resourcePaths.set(alias, k);
                                     const presetBase = normalizeBase(preset.url.split('/').pop().split('?')[0]);
                                     if (presetBase && !this._presetMap.has(presetBase)) {
                                         this._presetMap.set(presetBase, k);
@@ -347,9 +394,14 @@
             traverse(UI_MANIFEST);
             // 重建快速查找 Map
             this._keyMap = new Map();
+            this._environmentKeys = new Set();
             for (const key of this.allKeys) {
+                if (this.isTileEdgeKey(key)) continue;
                 const baseKey = key.replace(/\.(png|svg)$/, '').toLowerCase();
                 this._keyMap.set(baseKey, key);
+                if (/^images\/buildings\/(?:roads|tiles)\//.test(PATH_MAP[key] || '')) {
+                    this._environmentKeys.add(key);
+                }
             }
         },
 
@@ -369,6 +421,8 @@
                 return;
             }
             const validKeys = new Set(this.allKeys);
+            validKeys.add(this.tileEdgeModeKey);
+            for (const side of ['back-right', 'front-right', 'front-left', 'back-left']) validKeys.add('concrete-frozen-' + side + '.png');
             let changed = false;
             for (const key of Object.keys(this.data)) {
                 if (!validKeys.has(key)) {
@@ -386,31 +440,104 @@
             localStorage.setItem(CONSTANTS.STORAGE_KEY, JSON.stringify(this.data));
         },
 
+        // 地块外沿优先读取独立边缘设置，未设置时保持原有地块联动。
+        getLinkedTileEdgeUrl(originalUrl) {
+            if (!/concrete-[^/]+-(?:back|front)-(?:left|right)/i.test(originalUrl)) return undefined;
+            let imageUrl;
+            try {
+                imageUrl = new URL(originalUrl, CONSTANTS.STATIC_ROOT);
+            } catch {
+                return undefined;
+            }
+            const edge = /^\/static\/images\/buildings\/tiles\/skins\/concrete-[^/]+-((?:back|front)-(?:left|right))(?:\.[a-f0-9]+)?\.png$/i.exec(imageUrl.pathname);
+            if (imageUrl.hostname !== 'www.simcompanies.com' || !edge) return undefined;
+            const independent = TileEdgeManager.getIndependentProfile();
+            if (independent !== undefined) return independent[TileEdgeManager.sides.indexOf(edge[1].toLowerCase())] || TileEdgeManager.transparent;
+            if (!/\/concrete-frozen-/i.test(imageUrl.pathname)) return null;
+
+            const tileRows = UI_MANIFEST['背景和环境']?.['季节性']?.['地块'];
+            const tiles = Object.entries(tileRows || {}).filter(([key]) => /^concrete-[01]{4}\.png$/.test(key));
+            if (tiles.length === 0) return null;
+            for (const [key, meta] of tiles) {
+                const cfg = this.data[key];
+                // 关闭、含冰雪或未知自定义图片时，保留游戏原有边缘。
+                if (!cfg || !cfg.enabled || !cfg.target) return null;
+                const preset = (meta.presets || []).find(item => item.url === cfg.target);
+                if (!preset || /(?:^|\/)concrete-frozen-[01]{4}(?:\.[a-f0-9]+)?\.png(?:[?#]|$)/i.test(cfg.target)) return null;
+            }
+            return 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+        },
+
+        /** 普通、季节及皮肤图片按道路方向或地块形状共用设置。 */
+        getEnvironmentKey(originalUrl) {
+            let pathname;
+            try {
+                pathname = new URL(originalUrl, CONSTANTS.STATIC_ROOT).pathname.toLowerCase();
+            } catch (e) { return null; }
+            const asset = pathname.match(/\/images\/buildings\/(roads|tiles)\/(?:(?:seasonal|skins)\/)?([^/]+)\.(?:png|svg)$/);
+            if (!asset) return null;
+            const base = asset[2].replace(/\.[a-f0-9]+$/, '').replace(/_old\d+$/, '');
+            let canonical;
+            if (asset[1] === 'tiles') {
+                const tile = base.match(/^concrete(?:-[a-z][a-z0-9_-]*)?-([01]{4})$/);
+                if (tile) canonical = `concrete-${tile[1]}`;
+            } else if (/^intersection(?:-[a-z][a-z0-9_-]*)?$/.test(base)) {
+                canonical = 'intersection';
+            } else {
+                const road = base.match(/^road(-left)?(?:-[a-z][a-z0-9_-]*)?-(00|01|10)$/);
+                if (road) canonical = `road${road[1] || ''}-${road[2]}`;
+            }
+            const key = this._keyMap && this._keyMap.get(canonical);
+            return this._environmentKeys.has(key) ? key : null;
+        },
+
         /**
          * 核心：通过原文件名获取新 CDN URL
-         * 1. 先用精确文件名匹配
-         * 2. 若未命中则降级为模糊匹配（包容 "-dmg" 等后缀变体）
+         * 资源按登记路径匹配，道路和地块按形状匹配，其他图片保留文件名匹配。
          * @param {string} originalUrl - 原始图片 URL
          * @returns {string|null} - 替换后的 URL 或 null
          */
         getReplacementUrl(originalUrl) {
             if (!originalUrl) return null;
-            const fullFileName = originalUrl.split('/').pop().split('?')[0].toLowerCase();
-            const fileNameNoExt = fullFileName.replace(/\.(png|svg)$/, '');
+            // 总部视频由游戏随主题选择，不能套用同名 PNG 的替换规则。
+            if (/\.(?:mov|webm)(?:[?#]|$)/i.test(originalUrl)) return null;
+            // 未登记或未启用时直接保留游戏原图，防止 sugarcane 误用 sugar 等设置。
+            const resource = this.resourcePath(originalUrl);
+            if (resource) {
+                const key = this._resourcePaths.get(resource);
+                const cfg = key && this.data[key];
+                return cfg && cfg.enabled && cfg.target ? cfg.target : null;
+            }
+            const building = this.buildingKey(originalUrl);
+            if (building) {
+                const cfg = this.data[building];
+                return cfg && cfg.enabled && cfg.target ? cfg.target : null;
+            }
+            const linkedTileEdgeUrl = this.getLinkedTileEdgeUrl(originalUrl);
+            if (linkedTileEdgeUrl !== undefined) return linkedTileEdgeUrl;
+            const environmentKey = this.getEnvironmentKey(originalUrl);
+            if (environmentKey) {
+                const cfg = this.data[environmentKey];
+                return cfg && cfg.enabled && cfg.target ? cfg.target : null;
+            }
+            const fullFileName = originalUrl.split(/[?#]/)[0].split('/').pop().toLowerCase();
+            const fileNameNoExt = fullFileName.replace(/\.(png|svg)$/, '').replace(/\.[a-f0-9]+$/, '');
 
             // 1. 精确匹配
             const exactKey = this._keyMap && this._keyMap.get(fileNameNoExt);
-            if (exactKey) {
+            if (this._resourceKeys.has(exactKey) && originalUrl.includes('/')) return null;
+            if (exactKey && !this._environmentKeys.has(exactKey)) {
                 const cfg = this.data[exactKey];
-                if (cfg && cfg.enabled && cfg.target) return cfg.target;
+                if (cfg && cfg.enabled && cfg.target && !HQManager.getWholeThemeTarget(exactKey)) return cfg.target;
             }
 
             // 2. 模糊匹配（应对文件名有额外后缀如 -dmg 的情况）
             for (const key of this.allKeys) {
+                if (this.isTileEdgeKey(key) || this._environmentKeys.has(key) || this._resourceKeys.has(key)) continue;
                 const baseKey = key.replace(/\.(png|svg)$/, '').toLowerCase();
                 if (fullFileName.includes(baseKey)) {
                     const cfg = this.data[key];
-                    if (cfg && cfg.enabled && cfg.target) return cfg.target;
+                    if (cfg && cfg.enabled && cfg.target && !HQManager.getWholeThemeTarget(key)) return cfg.target;
                 }
             }
 
@@ -418,9 +545,10 @@
             if (this._presetMap) {
                 const presetBase = fullFileName.replace(/\.(png|svg)$/, '').replace(/\.[a-f0-9]+$/, '');
                 const presetKey = this._presetMap.get(presetBase);
-                if (presetKey) {
+                if (this._resourceKeys.has(presetKey) && originalUrl.includes('/')) return null;
+                if (presetKey && !this._environmentKeys.has(presetKey)) {
                     const cfg = this.data[presetKey];
-                    if (cfg && cfg.enabled && cfg.target) return cfg.target;
+                    if (cfg && cfg.enabled && cfg.target && !HQManager.getWholeThemeTarget(presetKey)) return cfg.target;
                 }
             }
             return null;
@@ -430,13 +558,75 @@
 
 
     // ==========================================
-    // 3. 样式管理 (主题背景)
+    // ==========================================
+    // 3. 独立主题适配
+    // 与主插件使用同一套页面背景检测思路，但不依赖主插件的全局函数或存储。
+    // ==========================================
+    const ThemeManager = {
+        observer: null,
+        mediaQuery: null,
+        lastTheme: null,
+
+        isDark() {
+            try {
+                const body = document.body;
+                if (body) {
+                    const bg = getComputedStyle(body).backgroundColor || '';
+                    const values = (bg.match(/\d+(?:\.\d+)?/g) || []).map(Number);
+                    const alpha = values.length >= 4 ? values[3] : 1;
+                    if (values.length >= 3 && alpha > 0) {
+                        return values.slice(0, 3).reduce((sum, value) => sum + value, 0) < 380;
+                    }
+                }
+            } catch { }
+
+            try {
+                const stored = localStorage.getItem(CONSTANTS.THEME_KEY);
+                if (stored === 'Dark' || stored === 'Light') return stored === 'Dark';
+            } catch { }
+
+            try {
+                return !!window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+            } catch {
+                return false;
+            }
+        },
+
+        apply(force = false) {
+            const theme = this.isDark() ? 'dark' : 'light';
+            if (!force && theme === this.lastTheme) return theme;
+            this.lastTheme = theme;
+            document.documentElement.dataset.scSkinTheme = theme;
+            return theme;
+        },
+
+        init() {
+            this.apply(true);
+            if (this.observer || !document.body) return;
+            this.observer = new MutationObserver(() => this.apply());
+            this.observer.observe(document.body, { attributes: true, attributeFilter: ['class', 'style'] });
+            window.addEventListener('storage', event => {
+                if (event.key === CONSTANTS.THEME_KEY) this.apply(true);
+            });
+            try {
+                this.mediaQuery = window.matchMedia?.('(prefers-color-scheme: dark)');
+                this.mediaQuery?.addEventListener?.('change', () => this.apply(true));
+            } catch { }
+        }
+    };
+
+    // ==========================================
+    // 4. 样式管理 (主题背景)
     // ==========================================
     const StyleManager = {
         init() {
             const style = document.createElement('style');
             style.id = 'sc-skin-global-style';
             style.textContent = `
+                /* 只固定与同一建筑视频配对的占位图。还原后由游戏的可见性监听恢复播放。 */
+                img[data-sc-skin-static] { opacity: 1 !important; }
+                img[data-sc-skin-static] + video { display: none !important; }
+
                 /* 只有当变量 --sc-custom-bg 有值且不是 initial 时，才强制应用 */
                 #page.has-custom-bg, 
                 #page.has-custom-bg::before, 
@@ -456,6 +646,7 @@
         },
 
         updateTheme() {
+            ThemeManager.apply();
             const pageEl = document.getElementById('page');
             if (!pageEl) return;
 
@@ -465,7 +656,7 @@
             if (isDetail) return;
 
             // 2. 根据当前模式确定 manifest 中的 key
-            const currentTheme = localStorage.getItem(CONSTANTS.THEME_KEY) || 'Light';
+            const currentTheme = ThemeManager.isDark() ? 'Dark' : 'Light';
             const bgKey = currentTheme === 'Dark' ? 'background-dark.png' : 'background.png';
 
             // 3. 【核心修改】：像普通图片一样去询问 Settings
@@ -491,15 +682,80 @@
     const UrlReplacer = {
         installed: false,
         imageStates: new WeakMap(), // img -> { original, replacement }
+        managedBackgrounds: new WeakSet(), // 地块边缘模块管理的合成背景不再进入 URL 映射缓存
         backgroundStates: new WeakMap(), // CSSStyleDeclaration -> { original, mapped }
         stylesheetRuleStates: new WeakMap(), // CSSRule -> { originalCssText, mappedCssText }
+        liveObserver: null,
+
+        syncBuildingLayer(img) {
+            const video = img.nextElementSibling;
+            const state = this.imageStates.get(img);
+            const key = state && video?.tagName === 'VIDEO' && Settings.buildingKey(state.original);
+            const active = !!key && Settings.buildingKey(video.getAttribute('src') || '', true) === key
+                && img.getAttribute('src') === state.replacement;
+            if (img.hasAttribute('data-sc-skin-static') !== active) img.toggleAttribute('data-sc-skin-static', active);
+            if (active && !video.paused) video.pause();
+        },
+
+        // 游戏可能在上一帧已排队调用 play()，即使视频刚刚被隐藏。
+        pauseStaticVideo(event) {
+            const video = event.target;
+            if (video.matches?.('img[data-sc-skin-static] + video') && !video.paused) video.pause();
+        },
+
+        stopObservingImages() {
+            if (!this.liveObserver) return;
+            this.liveObserver.disconnect();
+            this.liveObserver = null;
+            document.removeEventListener('play', this.pauseStaticVideo, true);
+        },
+
+        // Chrome 的 style.backgroundImage 是实例属性。仅在启用相应皮肤时检查变动的节点。
+        observeImages() {
+            const enabled = Object.keys(Settings.data).some(key => {
+                const cfg = Settings.data[key];
+                return cfg?.enabled && cfg.target && (Settings._resourceKeys.has(key) || Settings.buildingKey(PATH_MAP[key] || ''));
+            });
+            if (!enabled) return this.stopObservingImages();
+            if (this.liveObserver || !document.body) return;
+            const selector = 'img[src], video[src], [style*="images/resource"], [style*="images/buildings/"]';
+            const relevant = /images\/(?:resources?|buildings\/(?:production|sales|seasonal))\//i;
+            this.liveObserver = new MutationObserver(records => {
+                const pending = new Set();
+                for (const record of records) {
+                    if (record.type === 'attributes') {
+                        if (record.attributeName === 'style' && !relevant.test(record.target.style?.backgroundImage)) continue;
+                        pending.add(record.target);
+                        continue;
+                    }
+                    if (record.previousSibling?.tagName === 'IMG') pending.add(record.previousSibling);
+                    for (const node of record.addedNodes) {
+                        if (node.nodeType !== 1 || !node.isConnected) continue;
+                        if (node.matches(selector)) pending.add(node);
+                        if (node.childElementCount) node.querySelectorAll(selector).forEach(el => pending.add(el));
+                    }
+                }
+                for (const el of pending) {
+                    if (!el.isConnected || el.closest('#scobg-panel, .scobg-menu')) continue;
+                    if (el.tagName === 'IMG') {
+                        if (relevant.test(this.imageStates.get(el)?.original || el.src)) this.applyToElement(el);
+                        this.syncBuildingLayer(el);
+                    } else if (el.tagName === 'VIDEO' && el.previousElementSibling?.tagName === 'IMG') {
+                        this.syncBuildingLayer(el.previousElementSibling);
+                    }
+                    if (relevant.test(el.style?.backgroundImage)) this.applyToElementStyle(el);
+                }
+            });
+            this.liveObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'style'] });
+            document.addEventListener('play', this.pauseStaticVideo, true);
+        },
 
         mapUrl(url, element) {
             if (typeof url !== 'string' || !url || url.startsWith('data:') || url.startsWith('blob:')) return url;
 
             if (element) {
                 try {
-                    if (element.closest('#scobg-panel') || (element.classList && element.classList.contains('scobg-ui-img'))) return url;
+                    if (element.closest('#scobg-panel, .scobg-menu') || (element.classList && element.classList.contains('scobg-ui-img'))) return url;
                 } catch (e) { /* 忽略非 Element 对象 */ }
 
                 const state = this.imageStates.get(element);
@@ -529,6 +785,7 @@
         },
 
         mapBackground(value, declaration) {
+            if (declaration && this.managedBackgrounds.has(declaration)) return value;
             const state = declaration ? this.backgroundStates.get(declaration) : null;
             if (state && state.mapped === value) return value;
             const mapped = this.mapCss(value);
@@ -543,11 +800,11 @@
         applyToElement(img) {
             if (!img || !img.src) return;
             const state = this.imageStates.get(img);
-            if (state && state.replacement === img.src) {
+            if (state && (state.replacement === img.src || state.replacement === img.getAttribute?.('src'))) {
                 const replacement = Settings.getReplacementUrl(state.original);
-                if (replacement && replacement !== state.original && replacement !== state.replacement) {
-                    img.src = replacement;
+                if (replacement && replacement !== state.replacement) {
                     this.imageStates.set(img, { original: state.original, replacement });
+                    img.src = replacement;
                 } else if (!replacement) {
                     img.src = state.original;
                     this.imageStates.delete(img);
@@ -561,14 +818,15 @@
         applyToElementStyle(el) {
             if (!el || !el.style) return;
             const declaration = el.style;
+            if (this.managedBackgrounds.has(declaration)) return;
             const current = declaration.backgroundImage;
             if (!current) return;
             const state = this.backgroundStates.get(declaration);
             if (state && state.mapped === current) {
                 const mapped = this.mapCss(state.original);
                 if (mapped !== state.original && mapped !== state.mapped) {
-                    declaration.backgroundImage = mapped;
                     this.backgroundStates.set(declaration, { original: state.original, mapped });
+                    declaration.backgroundImage = mapped;
                 } else if (mapped === state.original) {
                     declaration.backgroundImage = state.original;
                     this.backgroundStates.delete(declaration);
@@ -577,10 +835,9 @@
             }
             const mapped = this.mapCss(current);
             if (mapped !== current) {
+                // React 通过 cssText/style 属性换图时会绕过 setter，应记录最新游戏原图。
+                this.backgroundStates.set(declaration, { original: current, mapped });
                 declaration.backgroundImage = mapped;
-                if (!this.backgroundStates.has(declaration)) {
-                    this.backgroundStates.set(declaration, { original: current, mapped });
-                }
             }
         },
 
@@ -618,7 +875,8 @@
         replaceRule(sheet, index, text) {
             try {
                 sheet.deleteRule(index);
-                sheet.insertRule(text, index);
+                // text 已从原规则映射，不能再按自定义目标的文件名替换第二次。
+                (this.nativeInsertRule || sheet.insertRule).call(sheet, text, index);
                 return true;
             } catch (e) {
                 return false;
@@ -644,7 +902,7 @@
             patch('img src 接管', () => {
                 const originalSetAttribute = W.Element.prototype.setAttribute;
                 W.Element.prototype.setAttribute = function (name, value) {
-                    if (name === 'src' && typeof value === 'string') {
+                    if (this.tagName === 'IMG' && name === 'src' && typeof value === 'string') {
                         try {
                             value = self.mapUrl(value, this);
                         } catch (e) { /* 保持原值 */ }
@@ -702,6 +960,7 @@
 
             patch('样式表规则接管', () => {
                 const originalInsertRule = W.CSSStyleSheet.prototype.insertRule;
+                this.nativeInsertRule = originalInsertRule;
                 W.CSSStyleSheet.prototype.insertRule = function (rule, index) {
                     let originalText = typeof rule === 'string' ? rule : null;
                     if (originalText) {
@@ -731,6 +990,326 @@
     };
 
 
+    // 边缘可跟随地块或独立选择，不依赖游戏购买的 tileSkin。
+    const TileEdgeManager = {
+        sides: ['back-right', 'front-right', 'front-left', 'back-left'],
+        positions: [[54, -31], [46, 27], [-54, 31], [-46, -27]],
+        states: new Map(),
+        observer: null,
+        timer: null,
+        initialized: false,
+        revision: 0,
+        settingsSnapshot: '',
+        transparent: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
+
+        getRows() {
+            const rows = UI_MANIFEST['背景和环境']?.['季节性']?.['边缘'];
+            if (rows && Object.keys(rows).length) return rows;
+            // 兼容尚未更新的远程配置缓存。新主题以配置中的四方向预设为准。
+            return Object.fromEntries(this.sides.map((side, index) => {
+                const key = 'concrete-frozen-' + side + '.png';
+                return [key, { name: ['右后边缘', '右前边缘', '左前边缘', '左后边缘'][index], presets: [{ name: '冰雪', url: 'https://scimg.22-7.top/images/buildings/tiles/skins/' + key }] }];
+            }));
+        },
+
+        injectManifest() {
+            const seasonal = UI_MANIFEST['背景和环境']?.['季节性'];
+            if (!seasonal) return;
+            if (!seasonal['边缘']) seasonal['边缘'] = this.getRows();
+            for (const side of this.sides) {
+                const key = 'concrete-frozen-' + side + '.png';
+                if (!PATH_MAP[key]) PATH_MAP[key] = 'images/buildings/tiles/skins/' + key;
+            }
+        },
+
+        getMode() {
+            const cfg = Settings.data[Settings.tileEdgeModeKey];
+            return cfg && ['none', 'preset', 'custom'].includes(cfg.mode) ? cfg : { mode: 'follow' };
+        },
+
+        getIndependentProfile() {
+            const cfg = this.getMode();
+            if (cfg.mode === 'follow') return undefined;
+            if (cfg.mode === 'none') return this.sides.map(() => null);
+            if (cfg.mode === 'custom') return this.sides.map(side => {
+                const item = Settings.data['concrete-frozen-' + side + '.png'];
+                return item?.enabled && typeof item.target === 'string' ? item.target || null : null;
+            });
+            const rows = this.getRows();
+            const presets = this.sides.map(side => (rows['concrete-frozen-' + side + '.png']?.presets || []).find(preset => preset.name === cfg.name));
+            return presets.every(preset => preset && typeof preset.url === 'string') ? presets.map(preset => preset.url || null) : undefined;
+        },
+
+        getProfile(key) {
+            const independent = this.getIndependentProfile();
+            if (independent !== undefined) return independent;
+            const meta = UI_MANIFEST['背景和环境']?.['季节性']?.['地块']?.[key];
+            const cfg = Settings.data[key];
+            if (!meta || !cfg?.enabled || !cfg.target) return null;
+            const preset = (meta.presets || []).find(item => item.url === cfg.target);
+            // 配置可为预设提供四方向 edges；旧配置里的冰雪按同目录补全。
+            if (preset?.edges && typeof preset.edges === 'object') {
+                return this.sides.map(side => typeof preset.edges[side] === 'string' ? preset.edges[side] || null : null);
+            }
+            if (/(?:^|\/)concrete-frozen-[01]{4}(?:\.[a-f0-9]+)?\.png(?:[?#]|$)/i.test(cfg.target)) {
+                try {
+                    const base = new URL(cfg.target, CONSTANTS.STATIC_ROOT);
+                    return this.sides.map(side => new URL('concrete-frozen-' + side + '.png', base).href);
+                } catch { return null; }
+            }
+            return preset ? this.sides.map(() => null) : null;
+        },
+
+        getUniformProfile() {
+            const independent = this.getIndependentProfile();
+            if (independent !== undefined) return independent;
+            const rows = UI_MANIFEST['背景和环境']?.['季节性']?.['地块'] || {};
+            const keys = Object.keys(rows).filter(key => /^concrete-[01]{4}\.png$/.test(key));
+            if (!keys.length) return null;
+            const profiles = keys.map(key => this.getProfile(key));
+            const first = profiles[0];
+            return first && profiles.every(profile => JSON.stringify(profile) === JSON.stringify(first)) ? first : null;
+        },
+
+        isConcreteEdge(image) {
+            return /(?:^|\/)concrete-[^/]+-(?:back|front)-(?:left|right)(?:\.[a-f0-9]+)?\.png(?:[?#]|$)/i.test(image || '');
+        },
+
+        tileKey(image) {
+            const match = /(?:^|\/)concrete-(?:[^/]+-)?([01]{4})(?:\.[a-f0-9]+)?\.png(?:[?#]|$)/i.exec(image || '');
+            return match ? 'concrete-' + match[1] + '.png' : null;
+        },
+
+        roadType(image) {
+            if (!/(?:^|\/)images\/buildings\/roads\//.test(image || '')) return null;
+            const name = image.split('/').pop();
+            if (/^road-left-(?:.*-)?[01]{2}(?:\.[a-f0-9]+)?\.png$/.test(name)) return 'ROAD_LEFT';
+            if (/^road-(?:.*-)?[01]{2}(?:\.[a-f0-9]+)?\.png$/.test(name)) return 'ROAD';
+            return null;
+        },
+
+        splitCss(value) {
+            const result = [];
+            let start = 0, depth = 0, quote = '';
+            for (let index = 0; index < value.length; index++) {
+                const character = value[index];
+                if (character === '\\') { index++; continue; }
+                if (quote) { if (character === quote) quote = ''; continue; }
+                if (character === '"' || character === "'") { quote = character; continue; }
+                if (character === '(') depth++;
+                if (character === ')') depth--;
+                if (character === ',' && !depth) { result.push(value.slice(start, index).trim()); start = index + 1; }
+            }
+            result.push(value.slice(start).trim());
+            return result;
+        },
+
+        getContext(element) {
+            const key = Object.keys(element).find(name => name.startsWith('__reactFiber$') || name.startsWith('__reactInternalInstance$'));
+            let fiber = key && element[key];
+            if (!fiber) return null;
+            let root = fiber;
+            while (root.return) root = root.return;
+            if (root.stateNode?.current && root.stateNode.current !== root && fiber.alternate) fiber = fiber.alternate;
+            let layerFiber = null, rowFiber = null, mapEdges = null;
+            for (let depth = 0; fiber && depth < 40; depth++, fiber = fiber.return) {
+                const props = fiber.memoizedProps;
+                if (!props) continue;
+                if (!layerFiber && Array.isArray(props.layers)) layerFiber = fiber;
+                if (!layerFiber && Array.isArray(props.objects) && Number.isFinite(props.rowTopOffset) && Number.isFinite(props.rowLeftOffset)) {
+                    rowFiber = fiber;
+                    break;
+                }
+                if (layerFiber && typeof props.mapEdges === 'string') { mapEdges = props.mapEdges; break; }
+            }
+            if (layerFiber && /^[01]{4}$/.test(mapEdges || '') && mapEdges !== '0000') {
+                return { props: layerFiber.memoizedProps, mapEdges, baseKey: 'concrete-' + (fiber.memoizedProps.sidewalks || '0000') + '.png', row: false };
+            }
+            if (rowFiber) {
+                for (let hook = rowFiber.memoizedState; hook; hook = hook.next) {
+                    const value = hook.memoizedState?.[0];
+                    if (Array.isArray(value) && value.length && value.every(item => item && typeof item.image === 'string' && Number.isFinite(item.left) && Number.isFinite(item.top))) {
+                        return { props: rowFiber.memoizedProps, layers: value, row: true };
+                    }
+                }
+            }
+            return null;
+        },
+
+        restore(element) {
+            const state = this.states.get(element);
+            if (!state) return;
+            const owned = new Set(Object.keys(state.applied).filter(name => element.style.getPropertyValue(name) === state.applied[name]));
+            for (const [name, saved] of Object.entries(state.inline)) {
+                if (!owned.has(name)) continue;
+                if (saved.value) element.style.setProperty(name, saved.value, saved.priority);
+                else element.style.removeProperty(name);
+            }
+            UrlReplacer.managedBackgrounds.delete(element.style);
+            if (state.overlay) UrlReplacer.managedBackgrounds.delete(state.overlay.style);
+            state.overlay?.remove();
+            this.states.delete(element);
+        },
+
+        restoreAll() {
+            for (const element of this.states.keys()) this.restore(element);
+        },
+
+        apply(element, context, uniform) {
+            let layers = context.row ? context.layers : context.props.layers.map(layer => layer.animationWebm ? { image: layer.loadingPlaceholderImage } : layer).filter(layer => layer.image);
+            const baseIndex = layers.findIndex(layer => this.tileKey(layer.image));
+            const roadIndex = baseIndex < 0 ? layers.findIndex(layer => this.roadType(layer.image)) : -1;
+            const hq = !context.row && element.closest('.test-headquarters');
+            const edgeOnly = hq && layers.length && layers.every(layer => this.isConcreteEdge(layer.image));
+            const profile = baseIndex >= 0 ? this.getProfile(this.tileKey(layers[baseIndex].image)) : edgeOnly ? this.getProfile(context.baseKey) : uniform;
+            if (!profile || (baseIndex < 0 && roadIndex < 0 && !edgeOnly)) { this.restore(element); return; }
+            const splitHq = hq && baseIndex >= 0 && !layers.some(layer => /(?:^|\/)hq[-_]/.test(layer.image || ''));
+            const nativeFront = splitHq && Array.from(element.parentElement.children).some(child => {
+                if (child === element || child.classList.contains('sc-skin-tile-front')) return false;
+                const sibling = this.getContext(child);
+                return sibling && !sibling.row && sibling.props.layers.length && sibling.props.layers.every(layer => this.isConcreteEdge(layer.image) && /-front-/.test(layer.image));
+            });
+            const signature = JSON.stringify([element.className, layers, context.mapEdges, profile, context.props.componentWidth, this.revision, !!nativeFront]);
+            const previous = this.states.get(element);
+            if (previous?.signature === signature && (!previous.overlay || previous.overlay.isConnected)
+                && Object.keys(previous.applied).every(name => element.style.getPropertyValue(name) === previous.applied[name])) return;
+            this.restore(element);
+            const computed = getComputedStyle(element);
+            if (!computed.backgroundImage || computed.backgroundImage === 'none') return;
+            const images = this.splitCss(computed.backgroundImage);
+            if (!context.row && images.length !== layers.length) layers = context.props.layers.filter(layer => !layer.animationWebm && layer.image);
+            if (images.length !== layers.length) return;
+            const sizes = this.splitCss(computed.backgroundSize);
+            const positions = this.splitCss(computed.backgroundPosition);
+            const repeats = this.splitCss(computed.backgroundRepeat);
+            const entries = layers.map((layer, index) => ({ image: images[index], size: sizes[index % sizes.length], position: positions[index % positions.length], repeat: repeats[index % repeats.length], source: layer.image }));
+            const output = [], hqFront = [];
+            const hqCombined = hq && !splitHq;
+            const rowObjects = context.row ? context.props.objects.slice().reverse() : [];
+            let objectIndex = 0, changed = false;
+            const fronts = [];
+            const deferredBack = new Map();
+            for (let index = 0; index < entries.length; index++) {
+                const entry = entries[index];
+                if (this.isConcreteEdge(entry.source)) {
+                    if (edgeOnly) {
+                        const side = this.sides.findIndex(value => entry.source.includes('-' + value));
+                        if (side >= 0 && profile[side]) output.push({ ...entry, image: 'url(' + JSON.stringify(profile[side]) + ')' });
+                    }
+                    changed = true;
+                    continue;
+                }
+                const tile = this.tileKey(entry.source);
+                const type = this.roadType(entry.source);
+                // 合成道路中路口也占一个 object，但它没有地块边缘。
+                const intersection = context.row && /(?:^|\/)intersection(?:-[^/]*)?\.png$/.test(entry.source) && !/-(?:back|front)-(?:left|right)/.test(entry.source);
+                const object = context.row && (type || intersection) ? rowObjects[objectIndex++] : null;
+                const mapEdges = context.row ? object?.mapEdges : context.mapEdges;
+                if ((!tile && !type) || !/^[01]{4}$/.test(mapEdges || '')) { output.push(entry, ...(deferredBack.get(index) || [])); continue; }
+                const activeProfile = tile ? this.getProfile(tile) : uniform;
+                if (!activeProfile) { output.push(entry); continue; }
+                const dimensions = entry.size.match(/^([\d.]+)px\s+([\d.]+)px$/);
+                if (!dimensions) { output.push(entry); continue; }
+                const width = Number(dimensions[1]), height = Number(dimensions[2]);
+                const offsets = tile ? this.positions : type === 'ROAD_LEFT' ? [[13, -7], null, [-53, 31], null] : [null, [46, 27], null, [-13, -7]];
+                const newEdges = this.sides.map((side, sideIndex) => {
+                    if (mapEdges[sideIndex] !== '1' || !offsets[sideIndex] || !activeProfile[sideIndex]) return null;
+                    const offset = offsets[sideIndex];
+                    const x = context.row ? width * offset[0] / 100 : Math.round(width * offset[0] / 100);
+                    const y = context.row ? height * offset[1] / 100 : Math.round(height * offset[1] / 100);
+                    const position = context.row ? (layers[index].left + x) + 'px ' + (layers[index].top + y) + 'px'
+                        : 'left ' + ((context.props.edgesUsed ? 20 : 0) + x) + 'px bottom ' + ((context.props.edgesUsed ? Math.round(width * .27) : 0) - y) + 'px';
+                    return { image: 'url(' + JSON.stringify(activeProfile[sideIndex]) + ')', size: width + 'px ' + height + 'px', position, repeat: 'no-repeat' };
+                });
+                const front = [newEdges[1], newEdges[2]].filter(Boolean);
+                if (splitHq) { if (!nativeFront) hqFront.push(...front); }
+                else if (hqCombined) fronts.push(...front);
+                else if (type === 'ROAD' && /\/roads\/.*-front-left\.png$/.test(output[output.length - 1]?.source || '')) output.splice(output.length - 1, 0, ...front);
+                else output.push(...front);
+                const back = [newEdges[0], newEdges[3]].filter(Boolean);
+                output.push(entry);
+                if (type === 'ROAD' && /\/roads\/.*-back-right\.png$/.test(entries[index + 1]?.source || '')) deferredBack.set(index + 1, back);
+                else output.push(...back);
+                if (newEdges.some(Boolean)) changed = true;
+            }
+            if (!changed) return;
+            output.unshift(...fronts);
+            const properties = { 'background-image': 'image', 'background-size': 'size', 'background-position': 'position', 'background-repeat': 'repeat' };
+            const state = { signature, inline: {}, applied: {}, overlay: null };
+            for (const name of [...Object.keys(properties), 'background-position-x', 'background-position-y']) {
+                state.inline[name] = { value: element.style.getPropertyValue(name), priority: element.style.getPropertyPriority(name) };
+            }
+            UrlReplacer.managedBackgrounds.add(element.style);
+            for (const [name, field] of Object.entries(properties)) {
+                element.style.setProperty(name, output.map(entry => entry[field]).join(', ') || (field === 'image' ? 'none' : 'initial'), 'important');
+            }
+            for (const name of Object.keys(state.inline)) state.applied[name] = element.style.getPropertyValue(name);
+            if (splitHq && hqFront.length) {
+                const overlay = document.createElement('div');
+                UrlReplacer.managedBackgrounds.add(overlay.style);
+                overlay.className = 'sc-skin-tile-front';
+                overlay.setAttribute('aria-hidden', 'true');
+                for (const name of ['position', 'left', 'bottom', 'width', 'height', 'margin-bottom', 'filter', 'transform']) {
+                    overlay.style.setProperty(name, computed.getPropertyValue(name));
+                }
+                overlay.style.pointerEvents = 'none';
+                for (const [name, field] of Object.entries(properties)) overlay.style.setProperty(name, hqFront.map(entry => entry[field]).join(', '));
+                element.parentElement.appendChild(overlay);
+                state.overlay = overlay;
+            }
+            this.states.set(element, state);
+        },
+
+        scan() {
+            const rows = UI_MANIFEST['背景和环境']?.['季节性']?.['地块'] || {};
+            const active = this.getIndependentProfile() !== undefined || Object.keys(rows).some(key => this.getProfile(key)?.some(Boolean));
+            const snapshot = JSON.stringify(Settings.data);
+            if (snapshot !== this.settingsSnapshot) { this.settingsSnapshot = snapshot; this.revision++; }
+            if (!active) {
+                for (const element of this.states.keys()) this.restore(element);
+                this.observer?.disconnect();
+                this.observer = null;
+                return;
+            }
+            if (!this.observer) {
+                this.observer = new MutationObserver(records => {
+                    if (records.some(record => !record.target.closest?.('#scobg-panel, .sc-skin-tile-front'))) this.schedule();
+                });
+                this.observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+            }
+            for (const element of this.states.keys()) if (!element.isConnected) { this.states.get(element).overlay?.remove(); this.states.delete(element); }
+            const uniform = this.getUniformProfile();
+            for (const element of document.querySelectorAll('div')) {
+                if (element.closest('#scobg-panel, .sc-skin-tile-front')) continue;
+                const context = this.getContext(element);
+                if (context) this.apply(element, context, uniform);
+                else this.restore(element);
+            }
+        },
+
+        schedule() {
+            if (this.timer !== null) return;
+            this.timer = setTimeout(() => { this.timer = null; this.scan(); }, 50);
+        },
+
+        init() {
+            if (this.initialized) return;
+            this.initialized = true;
+            window.addEventListener('pagehide', () => this.destroy());
+            window.addEventListener('pageshow', () => this.schedule());
+            this.scan();
+        },
+
+        destroy() {
+            if (this.timer !== null) clearTimeout(this.timer);
+            this.timer = null;
+            this.observer?.disconnect();
+            this.observer = null;
+            for (const element of this.states.keys()) this.restore(element);
+        }
+    };
+
+
     // ==========================================
     // 5. SCobgUIManager (来自 oldBuildingsGraphic1)
     // ==========================================
@@ -738,15 +1317,17 @@
         panel: null,
         overlay: null,
         searchQuery: '',
-        showModifiedOnly: false,
-        showEnabledOnly: false,
+        filterMode: 'all',
         currentSelection: null,
+        expandedTreePaths: new Set(),
+        _hqNoticeTimer: null,
         lastAppliedSet: null,
         lastAppliedSetGroup: null,
 
         init() {
             if (document.getElementById('scobg-panel')) return;
             HQManager.injectManifest();
+            TileEdgeManager.injectManifest();
             this.injectCSS();
             this.createPanel();
             this.registerTampermonkeyMenu();
@@ -772,6 +1353,29 @@
                 this.showOverlay();
             }
             document.body.style.overflow = isVisible ? '' : 'hidden';
+            if (isVisible) {
+                clearTimeout(this._hqNoticeTimer);
+                this._hqNoticeTimer = null;
+                this.panel.querySelector('#sc-skin-hq-notice')?.remove();
+                HQManager.applyPendingHqChange();
+            }
+        },
+
+        showHqReloadNotice() {
+            if (!this.panel) return;
+            let notice = this.panel.querySelector('#sc-skin-hq-notice');
+            if (!notice) {
+                notice = document.createElement('div');
+                notice.id = 'sc-skin-hq-notice';
+                notice.setAttribute('role', 'status');
+                this.panel.appendChild(notice);
+            }
+            notice.textContent = '总部选择已保存，关闭面板后刷新生效。';
+            clearTimeout(this._hqNoticeTimer);
+            this._hqNoticeTimer = setTimeout(() => {
+                notice.remove();
+                this._hqNoticeTimer = null;
+            }, 4000);
         },
 
         showOverlay() {
@@ -799,6 +1403,9 @@
             const style = document.createElement('style');
             style.id = 'scobg-ui-style';
             style.textContent = `
+                #sc-skin-hq-notice { position:absolute; bottom:16px; left:50%; transform:translateX(-50%); width:max-content; max-width:calc(100% - 24px); padding:10px 14px; border:1px solid #46627d; border-radius:8px; background:#21364b; color:#e9f3ff; font-size:13px; line-height:1.5; text-align:center; box-shadow:0 4px 18px rgba(0,0,0,.3); pointer-events:none; z-index:20; }
+                .scobg-set-btn[aria-pressed="true"] { border-color:#2196f3; color:#fff; background:#17456a; }
+                .scobg-edge-note { margin:0; padding:12px 15px; color:#aaa; font-size:12px; line-height:1.6; }
                 /* 全局盒模型重置 */
                 #scobg-panel, #scobg-panel * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     
@@ -907,8 +1514,7 @@
                 }
                 .scobg-search::placeholder { color: #666; }
                 .scobg-filters { display: flex; gap: 12px; margin-top: 8px; font-size: 12px; color: #aaa; }
-                .scobg-filter { display: flex; align-items: center; gap: 5px; cursor: pointer; }
-                .scobg-filter input { width: 16px; height: 16px; accent-color: #2196f3; }
+                .scobg-filter-select { max-width: 100%; padding: 5px 8px; border: 1px solid #444; border-radius: 5px; background: #0c0f14; color: #bbb; font-size: 12px; }
                 .scobg-count { margin-top: 8px; font-size: 11px; color: #777; }
                 .scobg-tree-empty { padding: 16px 12px; color: #666; font-size: 12px; text-align: center; }
 
@@ -1123,6 +1729,119 @@
                     .scobg-set-btn { padding: 4px 8px; font-size: 11px; }
                     .scobg-content > div:first-child { padding: 6px 8px !important; }
                 }
+
+                /* 浅色模式与游戏页面背景保持一致。选择器使用 !important 以覆盖内容卡片中的旧版内联深色样式。 */
+                :root[data-sc-skin-theme="light"] #scobg-panel {
+                    color-scheme: light;
+                    background: #ffffff !important;
+                    border-color: #cccccc !important;
+                    color: #333333 !important;
+                    box-shadow: 0 20px 60px rgba(0,0,0,0.25) !important;
+                }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-header {
+                    background: #f5f5f5 !important;
+                    border-bottom-color: #dddddd !important;
+                }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-sidebar {
+                    background: #fafafa !important;
+                    border-right-color: #dddddd !important;
+                    border-bottom-color: #dddddd !important;
+                }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-content {
+                    background: #ffffff !important;
+                }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-content-empty { color: #777777 !important; }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-tree-item {
+                    color: #555555 !important;
+                    border-bottom-color: #eeeeee !important;
+                }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-l1 { background: #e8e8e8 !important; color: #333333 !important; }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-l2 { background: #f5f5f5 !important; }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-l3.active {
+                    color: #1976d2 !important;
+                    background: rgba(33,150,243,0.1) !important;
+                    border-left-color: #2196f3 !important;
+                }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-row {
+                    background: #ffffff !important;
+                    border-color: #dddddd !important;
+                }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-name { color: #333333 !important; }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-check { color: #666666 !important; }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-ui-img {
+                    background: #f5f5f5 !important;
+                    border-color: #cccccc !important;
+                }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-ui-img[style*="border-color:#2196f3"] { border-color: #2196f3 !important; }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-menu {
+                    background: #ffffff !important;
+                    border-color: #cccccc !important;
+                    box-shadow: 0 15px 50px rgba(0,0,0,0.25) !important;
+                }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-menu-item span { color: #555555 !important; }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-menu-foot { background: #ffffff !important; }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-toolbar {
+                    background: #f5f5f5 !important;
+                    border-bottom-color: #dddddd !important;
+                }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-search,
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-filter-select {
+                    background: #ffffff !important;
+                    border-color: #cccccc !important;
+                    color: #333333 !important;
+                }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-search::placeholder { color: #888888 !important; }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-filters { color: #666666 !important; }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-count,
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-tree-empty { color: #666666 !important; }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-reset { border-color: #bbbbbb !important; color: #666666 !important; }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-reset:hover { color: #333333 !important; border-color: #e67e22 !important; }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-setbar { border-bottom-color: #dddddd !important; }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-setbar-label { color: #666666 !important; }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-set-btn { color: #1976d2 !important; }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-set-note { color: #2e7d32 !important; }
+                :root[data-sc-skin-theme="light"] #scobg-panel #scobg-close { color: #666666 !important; }
+                :root[data-sc-skin-theme="light"] #scobg-panel #scobg-more-btn { color: #ffffff !important; }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-content > div:first-child {
+                    background: rgba(255,255,255,0.95) !important;
+                    border-bottom-color: #dddddd !important;
+                }
+                :root[data-sc-skin-theme="light"] #scobg-panel .scobg-menu-foot input {
+                    background: #ffffff !important;
+                    border-color: #cccccc !important;
+                    color: #333333 !important;
+                }
+
+                :root[data-sc-skin-theme="light"] #scobg-help {
+                    background: #ffffff !important;
+                    border-color: #cccccc !important;
+                    color: #333333 !important;
+                    box-shadow: 0 20px 60px rgba(0,0,0,0.25) !important;
+                }
+                :root[data-sc-skin-theme="light"] #scobg-help > div:first-child {
+                    background: #f5f5f5 !important;
+                    border-bottom-color: #dddddd !important;
+                }
+                :root[data-sc-skin-theme="light"] #scobg-help > div:nth-child(2) { color: #555555 !important; }
+                :root[data-sc-skin-theme="light"] #scobg-help h3 { color: #333333 !important; }
+                :root[data-sc-skin-theme="light"] #scobg-help td { border-bottom-color: #dddddd !important; }
+                :root[data-sc-skin-theme="light"] #scobg-help #scobg-help-close { color: #666666 !important; }
+                :root[data-sc-skin-theme="light"] #scobg-help > div:nth-child(2) > div:last-child {
+                    border-top-color: #dddddd !important;
+                    color: #777777 !important;
+                }
+                :root[data-sc-skin-theme="light"] .sc-update-toast.expanded {
+                    background: #ffffff !important;
+                    color: #333333 !important;
+                    box-shadow: 0 4px 15px rgba(0,0,0,0.2) !important;
+                }
+                :root[data-sc-skin-theme="light"] .sc-update-toast.expanded .sc-update-close { color: #666666 !important; }
+                :root[data-sc-skin-theme="light"] .sc-changelog-box {
+                    background: #f5f7f9 !important;
+                    color: #555555 !important;
+                    border-left-color: #dddddd !important;
+                }
+                :root[data-sc-skin-theme="light"] .sc-update-toast.expanded .sc-btn-link { color: #666666 !important; }
             `;
             document.head.appendChild(style);
         },
@@ -1237,8 +1956,11 @@
                 <div class="scobg-toolbar">
                     <input id="scobg-search" class="scobg-search" type="search" placeholder="搜索名称或文件名">
                     <div class="scobg-filters">
-                        <label class="scobg-filter"><input type="checkbox" id="scobg-filter-modified"> 仅已修改</label>
-                        <label class="scobg-filter"><input type="checkbox" id="scobg-filter-enabled"> 仅已启用</label>
+                        <select class="scobg-filter-select" id="scobg-filter-mode" aria-label="筛选皮肤">
+                            <option value="all">显示全部</option>
+                            <option value="enabled">仅已启用</option>
+                            <option value="configured-disabled">仅已设置未启用</option>
+                        </select>
                     </div>
                     <div class="scobg-count" id="scobg-count"></div>
                 </div>
@@ -1253,18 +1975,10 @@
                 this.refreshCurrentContent();
             };
 
-            const modifiedFilter = sidebar.querySelector('#scobg-filter-modified');
-            modifiedFilter.checked = this.showModifiedOnly;
-            modifiedFilter.onchange = () => {
-                this.showModifiedOnly = modifiedFilter.checked;
-                this.renderTree();
-                this.refreshCurrentContent();
-            };
-
-            const enabledFilter = sidebar.querySelector('#scobg-filter-enabled');
-            enabledFilter.checked = this.showEnabledOnly;
-            enabledFilter.onchange = () => {
-                this.showEnabledOnly = enabledFilter.checked;
+            const filterMode = sidebar.querySelector('#scobg-filter-mode');
+            filterMode.value = this.filterMode;
+            filterMode.onchange = () => {
+                this.filterMode = filterMode.value;
                 this.renderTree();
                 this.refreshCurrentContent();
             };
@@ -1275,6 +1989,8 @@
         renderTree() {
             const tree = this.panel.querySelector('.scobg-tree');
             if (!tree) return;
+            const sidebar = this.panel.querySelector('.scobg-sidebar');
+            const scrollTop = sidebar?.scrollTop;
             tree.innerHTML = '';
             let visibleCount = 0;
 
@@ -1282,6 +1998,7 @@
                 const l1El = this.createTreeItem(l1Name, 'scobg-l1');
                 const l1Container = document.createElement('div');
                 l1Container.className = 'scobg-sub-container';
+                l1Container.dataset.scTreePath = JSON.stringify([l1Name]);
                 l1El.onclick = () => this.toggleTree(l1El, l1Container);
                 let l1HasVisible = false;
 
@@ -1289,6 +2006,7 @@
                     const l2El = this.createTreeItem(l2Name, 'scobg-l2');
                     const l2Container = document.createElement('div');
                     l2Container.className = 'scobg-sub-container';
+                    l2Container.dataset.scTreePath = JSON.stringify([l1Name, l2Name]);
                     l2El.onclick = (e) => {
                         e.stopPropagation();
                         this.toggleTree(l2El, l2Container);
@@ -1303,6 +2021,9 @@
                         const l3El = document.createElement('div');
                         l3El.className = 'scobg-tree-item scobg-l3';
                         l3El.textContent = `${l3Name} (${keys.length})`;
+                        if (this.currentSelection?.l1 === l1Name && this.currentSelection.l2 === l2Name && this.currentSelection.l3 === l3Name) {
+                            l3El.classList.add('active');
+                        }
                         l3El.onclick = (e) => {
                             e.stopPropagation();
                             tree.querySelectorAll('.scobg-l3').forEach(el => el.classList.remove('active'));
@@ -1335,26 +2056,43 @@
                 empty.className = 'scobg-tree-empty';
                 empty.textContent = '没有匹配的皮肤项';
                 tree.appendChild(empty);
-            } else if (this.searchQuery || this.showModifiedOnly || this.showEnabledOnly) {
-                tree.querySelectorAll('.scobg-sub-container').forEach(el => el.classList.add('show'));
             }
 
+            // 搜索和筛选仅临时展开结果，重绘后恢复用户手动展开的分类。
+            const expandResults = this.searchQuery || this.filterMode !== 'all';
+            tree.querySelectorAll('.scobg-sub-container').forEach(container => {
+                const expanded = !!expandResults || this.expandedTreePaths.has(container.dataset.scTreePath);
+                container.classList.toggle('show', expanded);
+                const arrow = container.previousElementSibling?.querySelector('.scobg-arrow');
+                if (arrow) arrow.style.transform = expanded ? 'rotate(90deg)' : 'rotate(0deg)';
+            });
             this.updateCount(visibleCount);
+            if (sidebar) sidebar.scrollTop = scrollTop;
         },
 
         filterItems(items, l1, l2, l3) {
             const q = this.searchQuery.trim().toLowerCase();
             const groupMatch = !q || l1.toLowerCase().includes(q) || l2.toLowerCase().includes(q) || l3.toLowerCase().includes(q);
             const out = {};
-            const isHq = l1 === 'HQ 总部';
             for (const [key, meta] of Object.entries(items)) {
                 if (!/\.(png|svg|jpg|jpeg|webp|gif)$/i.test(key)) continue;
-                if (!isHq && this.showModifiedOnly && !Object.prototype.hasOwnProperty.call(Settings.data, key)) continue;
-                if (!isHq && this.showEnabledOnly && !(Settings.data[key] && Settings.data[key].enabled)) continue;
-                if (q && !groupMatch && !meta.name.toLowerCase().includes(q) && !key.toLowerCase().includes(q)) continue;
+                if (this.filterMode === 'enabled' && !Settings.isEnabled(key)) continue;
+                if (this.filterMode === 'configured-disabled' && (!Settings.isModified(key) || Settings.isEnabled(key))) continue;
+                if (q && !groupMatch && !meta.name.toLowerCase().includes(q) && !key.toLowerCase().includes(q)) {
+                    const aliasMatch = l1 === '资源' && meta.presets?.some(p =>
+                        Settings.resourcePath(p.url || '')?.split('/').pop().includes(q));
+                    if (!aliasMatch) continue;
+                }
                 out[key] = meta;
             }
             return out;
+        },
+
+        getOrderedPresets(presets) {
+            const isLegacy = preset => !!preset.legacy || /^旧版/.test(preset.name || '');
+            return presets.some(isLegacy)
+                ? [...presets].sort((a, b) => Number(isLegacy(a)) - Number(isLegacy(b)))
+                : presets;
         },
 
         updateCount(visibleCount) {
@@ -1362,7 +2100,7 @@
             if (!countEl) return;
             const total = (typeof Settings !== 'undefined' && Settings.allKeys) ? Settings.allKeys.length : 0;
             const modified = (typeof Settings !== 'undefined' && Settings.allKeys)
-                ? Settings.allKeys.filter(key => Object.prototype.hasOwnProperty.call(Settings.data, key)).length
+                ? Settings.allKeys.filter(key => Settings.isModified(key)).length
                 : 0;
             countEl.textContent = `已修改 ${modified} / 全部 ${total}` + (visibleCount != null ? ` · 显示 ${visibleCount}` : '');
         },
@@ -1382,6 +2120,8 @@
 
         toggleTree(el, container) {
             const isShow = container.classList.toggle('show');
+            if (isShow) this.expandedTreePaths.add(container.dataset.scTreePath);
+            else this.expandedTreePaths.delete(container.dataset.scTreePath);
             const arrow = el.querySelector('.scobg-arrow');
             if (arrow) arrow.style.transform = isShow ? 'rotate(90deg)' : 'rotate(0deg)';
         },
@@ -1399,7 +2139,8 @@
             }
             const isSeasonalSet = l1 === '背景和环境' && l2 === '季节性';
             const isLevelSet = l1 === '建筑外观' && (l2 === '生产建筑' || l2 === '零售建筑');
-            const showSetOptions = isSeasonalSet || isLevelSet;
+            const isEdgeSet = isSeasonalSet && l3 === '边缘';
+            const showSetOptions = !isEdgeSet && (isSeasonalSet || isLevelSet);
             const setOptions = showSetOptions ? this.getSetOptions(items) : [];
             const setbarHtml = showSetOptions ? `
                 <div class="scobg-setbar">
@@ -1420,6 +2161,7 @@
                 <div class="scobg-grid"></div>
             `;
             const grid = content.querySelector('.scobg-grid');
+            if (isEdgeSet) { this.renderEdgeControls(content, grid, items); return; }
             for (const [key, meta] of Object.entries(filteredItems)) {
                 this.renderRow(grid, key, meta, () => this.renderContent(l1, l2, l3, items));
             }
@@ -1432,6 +2174,60 @@
                     }
                 };
             });
+        },
+
+        renderEdgeControls(content, grid, items) {
+            const cfg = TileEdgeManager.getMode();
+            const bar = document.createElement('div');
+            bar.className = 'scobg-setbar';
+            const label = document.createElement('span');
+            label.className = 'scobg-setbar-label';
+            label.textContent = '边缘';
+            bar.appendChild(label);
+            const options = [{ mode: 'follow', label: '跟随地块（默认）' }, { mode: 'none', label: '无边缘' },
+                ...this.getSetOptions(items).map(name => ({ mode: 'preset', name, label: name })), { mode: 'custom', label: '自定义' }];
+            for (const option of options) {
+                const button = document.createElement('button');
+                button.className = 'scobg-set-btn';
+                button.textContent = option.label;
+                button.dataset.edgeMode = option.mode;
+                if (option.name) button.dataset.edgePreset = option.name;
+                button.setAttribute('aria-pressed', String(cfg.mode === option.mode && (option.mode !== 'preset' || cfg.name === option.name)));
+                button.onclick = () => this.setEdgeMode(option.mode, option.name);
+                bar.appendChild(button);
+            }
+            const reset = document.createElement('button');
+            reset.className = 'scobg-set-btn';
+            reset.textContent = '全部还原';
+            reset.dataset.edgeReset = 'true';
+            reset.onclick = () => {
+                delete Settings.data[Settings.tileEdgeModeKey];
+                for (const side of TileEdgeManager.sides) delete Settings.data['concrete-frozen-' + side + '.png'];
+                Settings.save();
+                this.refreshCurrentContent();
+                this.renderTree();
+                Scheduler.scanAll();
+            };
+            bar.appendChild(reset);
+            content.insertBefore(bar, grid);
+            const note = document.createElement('p');
+            note.className = 'scobg-edge-note';
+            note.textContent = cfg.mode === 'custom' ? '分别点击四个方向的图片选择预设或填写图片链接；留空或关闭该方向即不显示。'
+                : cfg.mode === 'follow' ? '边缘随地块选择一起切换。要只使用边缘，请在这里选择冰雪或自定义。'
+                : cfg.mode === 'none' ? '隐藏地块外沿，不影响道路和地块图片。' : '仅更换边缘，道路和地块保持各自的设置。';
+            content.insertBefore(note, grid);
+            if (cfg.mode === 'custom') {
+                for (const [key, meta] of Object.entries(items)) this.renderRow(grid, key, meta, () => this.refreshCurrentContent());
+            }
+        },
+
+        setEdgeMode(mode, name) {
+            if (mode === 'follow') delete Settings.data[Settings.tileEdgeModeKey];
+            else Settings.data[Settings.tileEdgeModeKey] = mode === 'preset' ? { mode, name } : { mode };
+            Settings.save();
+            this.refreshCurrentContent();
+            this.renderTree();
+            Scheduler.scanAll();
         },
 
         getSetOptions(items) {
@@ -1474,6 +2270,9 @@
                 delete Settings.data[key];
             }
             Settings.save();
+            if (l1 === 'HQ 总部' || Object.keys(items).some(key => HQManager.isHqKey(key))) {
+                HQManager.applyHqChange();
+            }
             this.lastAppliedSet = null;
             this.lastAppliedSetGroup = null;
             this.renderContent(l1, l2, l3, items);
@@ -1499,14 +2298,14 @@
                     </div>
                     <label class="scobg-check">
                         <input type="checkbox" ${cfg.enabled ? 'checked' : ''}>
-                        <span>使用自定义皮肤</span>
+                        <span>${Settings.isTileEdgeKey(key) ? '显示此方向' : '使用自定义皮肤'}</span>
                     </label>
                     ${isModified ? '<button class="scobg-reset">恢复默认</button>' : ''}
                 </div>
                 <div class="scobg-imgs">
                     <div style="text-align:center"><div style="font-size:9px;color:#555;margin-bottom:2px">原图</div><img src="${originalUrl}" class="scobg-ui-img" style="opacity:0.2;filter:grayscale(1)"></div>
                     <div style="color:#333;font-size:12px">➔</div>
-                    <div style="text-align:center"><div style="font-size:9px;color:#2196f3;margin-bottom:2px">当前</div><img src="${cfg.target || originalUrl}" class="scobg-ui-img click select-trigger" style="border-color:${cfg.enabled ? '#2196f3' : '#444'}"></div>
+                    <div style="text-align:center"><div style="font-size:9px;color:#2196f3;margin-bottom:2px">当前</div><img src="${cfg.target || (Settings.isTileEdgeKey(key) ? TileEdgeManager.transparent : originalUrl)}" class="scobg-ui-img click select-trigger" style="border-color:${cfg.enabled ? '#2196f3' : '#444'}"></div>
                 </div>
             `;
 
@@ -1542,7 +2341,8 @@
             }
 
             if (meta.presets) {
-                meta.presets.forEach(p => {
+                const presets = this.getOrderedPresets(meta.presets);
+                presets.forEach(p => {
                     const item = document.createElement('div');
                     item.className = 'scobg-menu-item';
                     item.innerHTML = `<img src="${p.url}"><span>${p.name}${p.legacy ? ' <b style="color:#f5a623;font-weight:normal;font-size:10px;border:1px solid #f5a623;border-radius:3px;padding:0 3px;margin-left:4px;">旧版</b>' : ''}</span>`;
@@ -1589,6 +2389,7 @@
 
         update(key, url, enabled, refresh) {
             if (typeof Settings !== 'undefined') {
+                if (Settings.isTileEdgeKey(key)) Settings.data[Settings.tileEdgeModeKey] = { mode: 'custom' };
                 Settings.data[key] = { target: url, enabled: enabled };
                 Settings.save();
             }
@@ -1603,15 +2404,23 @@
     // 6. 触发扫描（仅用于设置变更后的即时生效/还原）
     // ==========================================
     const Scheduler = {
-        scanAll() {
-            document.querySelectorAll('img').forEach(img => UrlReplacer.applyToElement(img));
+        scanImages() {
+            document.querySelectorAll('img').forEach(img => {
+                UrlReplacer.applyToElement(img);
+                UrlReplacer.syncBuildingLayer(img);
+            });
             document.querySelectorAll('[style*="background-image"]').forEach(el => UrlReplacer.applyToElementStyle(el));
+            UrlReplacer.observeImages();
+        },
+        scanAll() {
+            TileEdgeManager.restoreAll();
+            this.scanImages();
             UrlReplacer.applyToStylesheets();
+            TileEdgeManager.scan();
             StyleManager.updateTheme();
         },
         initialScan() {
-            document.querySelectorAll('img').forEach(img => UrlReplacer.applyToElement(img));
-            document.querySelectorAll('[style*="background-image"]').forEach(el => UrlReplacer.applyToElementStyle(el));
+            this.scanImages();
             StyleManager.updateTheme();
         }
     };
@@ -1664,40 +2473,49 @@
     const HQNetworkHook = {
         installed: false,
 
-        shouldHook(url) {
-            if (typeof url !== 'string' || !url || !url.includes('/api/')) return false;
-            return /\/api\/v3\/companies\/(auth-data\/|[^/]+\/?$)|\/api\/v3\/companies-by-company\/|\/api\/v2\/companies\/[^/]+\/?$|\/api\/v2\/players\/unlocked-hqs\//.test(url);
+        getApiPath(input) {
+            const url = typeof input === 'string' ? input : input && (input.url || input.href);
+            if (!url) return '';
+            try {
+                const parsed = new URL(url, CONSTANTS.STATIC_ROOT);
+                return parsed.origin === new URL(CONSTANTS.STATIC_ROOT).origin ? parsed.pathname : '';
+            } catch (e) {
+                return '';
+            }
         },
 
-        rewriteValue(value) {
-            let changed = false;
+        shouldHook(url) {
+            return /^\/api\/(?:v3\/companies\/[^/]+\/?|v3\/companies-by-company\/[^/]+\/[^/]+\/?|v2\/companies\/[^/]+\/?|v2\/players\/unlocked-hqs\/?)$/.test(this.getApiPath(url));
+        },
+
+        rewriteValue(value, requestUrl) {
+            const isHqCatalog = /^\/api\/v2\/players\/unlocked-hqs\/?$/.test(this.getApiPath(requestUrl));
             const walk = (node, inheritedLevel) => {
-                if (Array.isArray(node)) {
-                    for (const item of node) walk(item, inheritedLevel);
-                    return;
-                }
-                if (!node || typeof node !== 'object') return;
+                if (!node || typeof node !== 'object') return node;
                 const level = typeof node.level === 'number' ? node.level : inheritedLevel;
+                let result = node;
                 for (const key of Object.keys(node)) {
-                    if (key === 'hqImage' && typeof node[key] === 'string') {
-                        const replacement = HQManager.getReplacementForHqImage(node[key], level);
-                        if (replacement && replacement !== node[key]) {
-                            node[key] = replacement;
-                            changed = true;
-                        }
-                    } else if (node[key] && typeof node[key] === 'object') {
-                        walk(node[key], level);
+                    const original = node[key];
+                    const isThemeField = key === 'hqImage' || (isHqCatalog && key === 'image');
+                    const replacement = isThemeField && typeof original === 'string'
+                        ? HQManager.getReplacementForHqImage(original, level) || original
+                        : walk(original, level);
+                    if (replacement !== original) {
+                        // 保留 XHR 原始对象，重复读取 response 不会形成 A→B→C 连锁替换。
+                        if (result === node) result = Array.isArray(node) ? node.slice() : { ...node };
+                        result[key] = replacement;
                     }
                 }
+                return result;
             };
-            walk(value, null);
-            return { value, changed };
+            const result = walk(value, null);
+            return { value: result, changed: result !== value };
         },
 
-        rewriteJsonText(text) {
+        rewriteJsonText(text, requestUrl) {
             try {
                 const data = JSON.parse(text);
-                const result = this.rewriteValue(data);
+                const result = this.rewriteValue(data, requestUrl);
                 return result.changed ? JSON.stringify(result.value) : null;
             } catch (e) {
                 return null;
@@ -1715,10 +2533,10 @@
                 W.fetch = async (...args) => {
                     const response = await originalFetch.apply(W, args);
                     try {
-                        const url = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url);
+                        const url = args[0];
                         if (response && response.ok && self.shouldHook(url)) {
                             const text = await response.clone().text();
-                            const rewrittenText = self.rewriteJsonText(text);
+                            const rewrittenText = self.rewriteJsonText(text, url);
                             if (rewrittenText) {
                                 const headers = new Headers(response.headers);
                                 headers.delete('content-length');
@@ -1738,7 +2556,7 @@
             const originalOpen = W.XMLHttpRequest.prototype.open;
             const originalSend = W.XMLHttpRequest.prototype.send;
             W.XMLHttpRequest.prototype.open = function (method, url) {
-                this.__scSkinHqApiUrl = typeof url === 'string' ? url : '';
+                this.__scSkinHqApiUrl = self.getApiPath(url);
                 return originalOpen.apply(this, arguments);
             };
             W.XMLHttpRequest.prototype.send = function (...args) {
@@ -1756,7 +2574,7 @@
                                     try {
                                         raw = textDesc.get.call(xhr);
                                         if (raw) {
-                                            const rewritten = self.rewriteJsonText(raw);
+                                            const rewritten = self.rewriteJsonText(raw, url);
                                             if (rewritten) return rewritten;
                                         }
                                         return raw;
@@ -1774,11 +2592,11 @@
                                     try {
                                         raw = responseDesc.get.call(xhr);
                                         if (typeof raw === 'string') {
-                                            const rewritten = self.rewriteJsonText(raw);
+                                            const rewritten = self.rewriteJsonText(raw, url);
                                             return rewritten || raw;
                                         }
                                         if (raw && typeof raw === 'object') {
-                                            const result = self.rewriteValue(raw);
+                                            const result = self.rewriteValue(raw, url);
                                             return result.changed ? result.value : raw;
                                         }
                                         return raw;
@@ -1950,7 +2768,7 @@
         async checkUpdate() {
             const scriptUrl = 'https://sc.22-7.top/scripts/oldBuildingsGraphic.user.js?t=' + Date.now();
             const downloadUrl = 'https://sc.22-7.top/scripts/oldBuildingsGraphic.user.js';
-            // @changelog    SC图片一览改为主站图片浏览页。
+            // @changelog    管理面板跟随游戏深浅模式，插件仍可独立运行。
 
             fetch(scriptUrl)
                 .then(res => res.text())
@@ -2060,7 +2878,9 @@
                         <p><b>Q:</b> 设置后没有变化？<br>
                         <b>A:</b> 点击面板中的「刷新」按钮或手动刷新页面。</p>
                         <p><b>Q:</b> 如何恢复原始外观？<br>
-                        <b>A:</b> 取消勾选 "使用自定义皮肤" 即可<u>立即恢复</u>，无需刷新页面（勾选/取消的瞬间就会自动生效）。</p>
+                        <b>A:</b> 取消勾选 "使用自定义皮肤"。普通图片立即恢复；总部主题在关闭管理面板后自动刷新，恢复整套外观。</p>
+                        <p><b>Q:</b> 总部动画和车辆如何一起更换？<br>
+                        <b>A:</b> 在「HQ 总部 → HQ 皮肤 → HQ 主题」中选择总部预设，关闭管理面板后自动刷新，应用最后选择的建筑、动画和配套车辆，也可点击面板中的「刷新」立即生效。动画是否播放仍遵循游戏的动画设置；标为「旧版」的图片和自定义链接仅替换图片。</p>
                         <p><b>Q:</b> 自定义链接支持哪些格式？<br>
                         <b>A:</b> 任何可直接访问的图片 URL（支持 PNG / JPG / WebP / GIF 等浏览器常见格式）。</p>
 
@@ -2144,6 +2964,7 @@
         }
 
         onDomReady(() => {
+            ThemeManager.init();
             StyleManager.init();
             SCobgUIManager.init();
             try {
@@ -2160,7 +2981,12 @@
             // 暴露到全局，方便调试
             window.SC_Instructions = InstructionsManager;
 
-            // 兜底扫描一次；常规替换由 UrlReplacer 在赋值时完成
+            TileEdgeManager.init();
+
+            window.addEventListener('pagehide', () => UrlReplacer.stopObservingImages());
+            window.addEventListener('pageshow', event => {
+                if (event.persisted) Scheduler.initialScan();
+            });
             Scheduler.initialScan();
 
         });
