@@ -11,14 +11,14 @@ import { registerExportInfo } from '../core/exportInfo.js';
     });
 
     // 将函数定义在外部，或挂载到 window
-    window.isPageModuleEnabled = (key) => {
+    window.isPageModuleEnabled = (key, defaultEnabled = true) => {
         try {
             const stored = localStorage.getItem(PAGE_ACTIONS_CONFIG_KEY);
-            if (stored === null) return true; // 默认开启
+            if (stored === null) return defaultEnabled;
             const config = JSON.parse(stored);
-            return config[key] !== false;
+            return config[key] !== undefined ? config[key] !== false : defaultEnabled;
         } catch (e) {
-            return true;
+            return defaultEnabled;
         }
     };
 

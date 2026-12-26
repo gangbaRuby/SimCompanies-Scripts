@@ -3,13 +3,10 @@ import { getRealmIdFromLink } from './storage.js';
 import { RegionData } from '../features/regionData.js';
 import { installRegionDataCapture } from './regionDataCapture.js';
 
-installRegionDataCapture();
-
 // ======================
 // 模块2-1：领域数据模块的补充，处理学院升级中学徒无效的情况
 // ======================
 (function () {
-    const buildings_URL = "/api/v2/companies/me/buildings/"; // 截取的接口
     const uc = "l"; // 前缀
 
     function saveMergedLocalStorage(key, newData) {
@@ -102,31 +99,8 @@ installRegionDataCapture();
 
     }
 
-    // Hook fetch
-    const originalFetch = window.fetch;
-    window.fetch = async (...args) => {
-        const response = await originalFetch(...args);
-        try {
-            if (typeof args[0] === "string" && args[0].includes(buildings_URL)) {
-                response.clone().json().then(handleData).catch(err => console.error("❌ JSON 解析失败:", err));
-            }
-        } catch (e) { console.error(e); }
-        return response;
-    };
-
-    // Hook XHR（备用）
-    const originalXHR = window.XMLHttpRequest.prototype.open;
-    window.XMLHttpRequest.prototype.open = function (method, url, async) {
-        this.addEventListener("load", function () {
-            if (url && url.includes(buildings_URL) && this.responseText) {
-                try { handleData(JSON.parse(this.responseText)); }
-                catch (e) { console.error("❌ XHR JSON 解析失败:", e); }
-            }
-        });
-        return originalXHR.apply(this, arguments);
-    };
-
-    // console.log("✅ 建筑数据捕获 & active/slots 计算 + localStorage 保存 hook 已启动");
+    // 建筑响应只读取一次，同时供现有领域缓存和餐馆统计使用。
+    installRegionDataCapture({ onBuildings: handleData });
 })();
 
 // ======================

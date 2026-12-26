@@ -11,6 +11,17 @@ const ExecutiveTrainingModule = { init: (...args) => window.SC_Modules?.Executiv
 const FormerExecutivesModule = { forceInject: (...args) => window.SC_Modules?.FormerExecutivesModule?.forceInject(...args) };
 const LandscapeIdleBuildingHighlight = { init: (...args) => window.SC_Modules?.LandscapeIdleBuildingHighlight?.init(...args) };
 const RestaurantStockReminder = { init: (...args) => window.SC_Modules?.RestaurantStockReminder?.init(...args) };
+const RestaurantStatsPage = {
+    init: () => {
+        if (typeof window.isPageModuleEnabled === 'function' &&
+            window.isPageModuleEnabled('restaurantStats', false)) {
+            window.SC_Modules?.restaurantStats?.initPage();
+        } else {
+            window.SC_Modules?.restaurantStats?.destroyPage();
+        }
+    },
+    destroy: () => window.SC_Modules?.restaurantStats?.destroyPage()
+};
 const BuildingUpgradeMaterialCopy = { init: (...args) => window.SC_Modules?.buildingUpgradeMaterialCopy?.init(...args) };
 const BuildingUpgradeMaterialCopyLifecycle = { destroy: (...args) => window.SC_Modules?.buildingUpgradeMaterialCopy?.destroy(...args) };
 const SalesOfficeHelper = {
@@ -95,6 +106,7 @@ const BuildingAuctionLevelFilterLifecycle = { destroy: (...args) => window.SC_Mo
                 action: (url) => {
                     const isRetailDetail = RETAIL_DETAIL_PATTERN.test(url);
                     if (!isRetailDetail) {
+                        RestaurantStatsPage.init();
                         RestaurantStockReminder.init();
                         SalesOfficeHelper.init();
                         if (isPageModuleEnabled('buildingUpgradeMaterialCopy')) {
@@ -155,6 +167,7 @@ const BuildingAuctionLevelFilterLifecycle = { destroy: (...args) => window.SC_Mo
                 BuildingUpgradeMaterialCopyLifecycle.destroy();
                 SalesOfficeHelper.destroy();
             }
+            if (!/\/b\/\d+\/?$/.test(location.pathname)) RestaurantStatsPage.destroy();
             if (!/\/market\/building-auctions\/?$/.test(url)) {
                 BuildingAuctionLevelFilterLifecycle.destroy();
             }

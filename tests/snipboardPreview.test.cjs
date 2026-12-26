@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const entry = fs.readFileSync(path.join(__dirname, '../src/index.js'), 'utf8');
 const start = entry.indexOf('    // 模块23：Snipboard图片预览');
-const end = entry.indexOf('    // 模块24：聊天输入框自动扩大', start);
+const end = entry.indexOf('    // 模块24：', start);
 assert.ok(start >= 0 && end > start, '应从入口提取真实 Snipboard 模块');
 const source = entry.slice(start, end);
 
